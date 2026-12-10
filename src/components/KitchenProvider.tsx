@@ -14,7 +14,7 @@ import {
   type Ingredient,
   type IngredientInput,
 } from '@/lib/ingredients';
-import { deleteDish as dbDeleteDish, listDishes, moveGuestDishes, newId, saveDish as dbSaveDish, type Dish } from '@/lib/dishes';
+import { context, deleteDish as dbDeleteDish, listDishes, moveGuestDishes, newId, saveDish as dbSaveDish, type CostContext, type Dish } from '@/lib/dishes';
 import { useAuth } from './AuthProvider';
 import { useVenue } from './VenueProvider';
 
@@ -30,7 +30,10 @@ interface KitchenState {
   error: string | null;
   ingredients: Ingredient[];
   ingredientMap: Map<string, Ingredient>;
+  /** Dishes and sub-recipes. */
   dishes: Dish[];
+  /** Everything a dish line can follow, for costing. */
+  costContext: CostContext;
   /** "Moved 3 ingredients and 1 dish into Test Kitchen." Shown once after signing in. */
   notice: string | null;
   dismissNotice: () => void;
@@ -245,6 +248,7 @@ export function KitchenProvider({ children }: { children: ReactNode }) {
   );
 
   const ingredientMap = useMemo(() => new Map(ingredients.map((i) => [i.id, i])), [ingredients]);
+  const costContext = useMemo(() => context(ingredientMap, dishes), [ingredientMap, dishes]);
 
   const value = useMemo<KitchenState>(
     () => ({
@@ -254,6 +258,7 @@ export function KitchenProvider({ children }: { children: ReactNode }) {
       ingredients,
       ingredientMap,
       dishes,
+      costContext,
       notice,
       dismissNotice: () => setNotice(null),
       saveIngredient,
@@ -261,7 +266,7 @@ export function KitchenProvider({ children }: { children: ReactNode }) {
       saveDish,
       deleteDish,
     }),
-    [mode, status, error, ingredients, ingredientMap, dishes, notice, saveIngredient, deleteIngredient, saveDish, deleteDish],
+    [mode, status, error, ingredients, ingredientMap, dishes, costContext, notice, saveIngredient, deleteIngredient, saveDish, deleteDish],
   );
   return <KitchenContext.Provider value={value}>{children}</KitchenContext.Provider>;
 }

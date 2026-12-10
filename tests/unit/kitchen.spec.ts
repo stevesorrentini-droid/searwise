@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { formatMoney } from '../../src/lib/costing';
-import { dishCost, lineCost, linkLine, toRow, type DishLine } from '../../src/lib/dishes';
+import { context, dishCost, lineCost, linkLine, toRow, type DishLine } from '../../src/lib/dishes';
 import { sameName, sortIngredients, usableCostPerPackUnit, validateIngredient, type Ingredient } from '../../src/lib/ingredients';
 
 const salmon: Ingredient = {
@@ -53,20 +53,20 @@ test.describe('Dish lines linked to the price list', () => {
 
   test('a linked 6 oz salmon line costs $5.14 from the price list', () => {
     const line = { ...linkLine(blank, salmon), qty: '6', unit: 'oz' as const };
-    expect(formatMoney(lineCost(line, book).cost!)).toBe('$5.14');
+    expect(formatMoney(lineCost(line, context(book)).cost!)).toBe('$5.14');
   });
 
   test('a price change on the list reprices the dish', () => {
     const line = { ...linkLine(blank, salmon), qty: '6', unit: 'oz' as const };
     const pricier = new Map([[salmon.id, { ...salmon, price: 102 }]]);
     // $102 / 10 lb / 0.62 yield = $16.45 per usable lb; 6 oz = $6.17.
-    expect(formatMoney(lineCost(line, pricier).cost!)).toBe('$6.17');
+    expect(formatMoney(lineCost(line, context(pricier)).cost!)).toBe('$6.17');
   });
 
   test('if the ingredient was deleted, the line falls back to the prices it copied', () => {
     const line = { ...linkLine(blank, salmon), qty: '6', unit: 'oz' as const };
-    expect(formatMoney(lineCost(line, new Map()).cost!)).toBe('$5.14');
-    expect(lineCost(line, new Map()).linked).toBeNull();
+    expect(formatMoney(lineCost(line, context(new Map())).cost!)).toBe('$5.14');
+    expect(lineCost(line, context(new Map())).linked).toBeNull();
   });
 
   test('plate cost adds the lines, and waits while any line has a problem', () => {
@@ -75,9 +75,9 @@ test.describe('Dish lines linked to the price list', () => {
       { ...linkLine(blank, rice), id: 'b', qty: '3', unit: 'oz' },
     ];
     // $5.14 salmon + $0.19 rice ($1/lb, 3 oz).
-    expect(formatMoney(dishCost(lines, new Map([[salmon.id, salmon], [rice.id, rice]])).total!)).toBe('$5.33');
+    expect(formatMoney(dishCost(lines, context(new Map([[salmon.id, salmon], [rice.id, rice]]))).total!)).toBe('$5.33');
     const broken = [...lines, { ...blank, id: 'c', price: '4', packSize: '1', qty: '1', unit: 'cup' as const }];
-    const result = dishCost(broken, new Map([[salmon.id, salmon], [rice.id, rice]]));
+    const result = dishCost(broken, context(new Map([[salmon.id, salmon], [rice.id, rice]])));
     expect(result.total).toBeNull();
     expect(result.lines[2].error).toContain("Can't turn lb into cup");
   });

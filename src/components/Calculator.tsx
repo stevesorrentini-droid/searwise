@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import IngredientsView from '@/components/IngredientsView';
+import MenuCheck from '@/components/MenuCheck';
 import PlateCalculator from '@/components/PlateCalculator';
 import YieldCalculator from '@/components/YieldCalculator';
 import { useKitchen } from '@/components/KitchenProvider';
@@ -9,6 +10,7 @@ import { useKitchen } from '@/components/KitchenProvider';
 const TABS = [
   { id: 'plate', label: 'Plate cost' },
   { id: 'ingredients', label: 'Ingredients' },
+  { id: 'menu', label: 'Menu check-up' },
   { id: 'yield', label: 'Yield test' },
 ] as const;
 
@@ -54,7 +56,7 @@ export default function Calculator() {
       {/* Every tab stays mounted, so switching tabs never loses a dish being built. */}
       {TABS.map((t) => (
         <div key={t.id} role="tabpanel" id={`panel-${t.id}`} aria-labelledby={`tab-${t.id}`} hidden={tab !== t.id}>
-          {t.id === 'plate' ? <PlateCalculator /> : t.id === 'ingredients' ? <IngredientsView /> : <YieldCalculator />}
+          {t.id === 'plate' ? <PlateCalculator /> : t.id === 'ingredients' ? <IngredientsView /> : t.id === 'menu' ? <MenuCheck /> : <YieldCalculator />}
         </div>
       ))}
     </div>
