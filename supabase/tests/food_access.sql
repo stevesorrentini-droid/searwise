@@ -29,6 +29,8 @@ insert into public.venues (id,user_id,name) values ('aaaaaaaa-1111-0000-0000-000
 \i supabase/003_food_invoice_scans.sql
 \i supabase/004_food_inventory.sql
 \i supabase/004_food_inventory.sql
+\i supabase/005_food_matrix.sql
+\i supabase/005_food_matrix.sql
 
 -- The server (service_role) logs one scan for each user
 set role service_role;
@@ -54,6 +56,11 @@ update public.food_dishes set sold = 90 where name = 'Seared salmon';
 update public.food_dishes set sold = -1 where name = 'Seared salmon';
 update public.food_dishes set sold = 2000000 where name = 'Seared salmon';
 select 'A dish sold (expect 90)' as t, sold from public.food_dishes;
+-- Food matrix (005): an object is ok; an array, then something huge: EXPECT ERROR x2
+update public.food_dishes set matrix = '{"allergens":{"fish":"contains"},"checked":true}' where name = 'Seared salmon';
+update public.food_dishes set matrix = '[]' where name = 'Seared salmon';
+update public.food_dishes set matrix = jsonb_build_object('note', repeat('x', 5000)) where name = 'Seared salmon';
+select 'A dish matrix (expect fish contains)' as t, matrix->'allergens'->>'fish' from public.food_dishes where name = 'Seared salmon';
 -- Scan log: A sees only A's scan, and can't write one (that would dodge the daily limit): EXPECT ERROR
 select 'A sees own scans (expect 1)' as t, count(*) from public.food_invoice_scans;
 insert into public.food_invoice_scans (user_id, media_type, bytes) values ('aaaaaaaa-0000-0000-0000-000000000001','application/pdf',1);

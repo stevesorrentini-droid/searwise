@@ -41,3 +41,77 @@ select option {
   background: var(--color-raised);
   color: var(--color-cream);
 }
+
+/*
+ * Printing the food matrix: only the white printout shows, landscape, black on white. The page
+ * adds .print-matrix to <html> just before printing and removes it after.
+ */
+@media print {
+  @page {
+    size: letter landscape;
+    margin: 0.4in;
+  }
+  html.print-matrix,
+  html.print-matrix body {
+    background: #fff !important;
+    color: #000 !important;
+    color-scheme: light;
+  }
+  /* The printout sits right under <body>: everything else is taken out, so no blank pages follow. */
+  html.print-matrix body > *:not(.matrix-print) {
+    display: none !important;
+  }
+  html.print-matrix .matrix-print {
+    display: block !important;
+    width: 100%;
+    font-family: Helvetica, Arial, sans-serif;
+    color: #000;
+  }
+  .matrix-print h1 {
+    font-size: 18pt;
+    font-weight: 700;
+    margin: 0 0 4pt;
+  }
+  .matrix-print-key,
+  .matrix-print-foot {
+    font-size: 8.5pt;
+    color: #333;
+    margin: 0 0 8pt;
+  }
+  .matrix-print-foot {
+    margin-top: 8pt;
+  }
+  .matrix-print table {
+    width: 99.5%;
+    border-collapse: collapse;
+    font-size: 9pt;
+  }
+  .matrix-print th,
+  .matrix-print td {
+    border: 0.75pt solid #999;
+    padding: 3pt 4pt;
+    vertical-align: middle;
+    text-align: left;
+  }
+  .matrix-print thead th {
+    background: #eee !important;
+    font-size: 8pt;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .matrix-print td.mark,
+  .matrix-print thead th:not(:first-child):not(:last-child) {
+    text-align: center;
+    width: 5.5%;
+  }
+  .matrix-print td.mark {
+    font-size: 13pt;
+  }
+  .matrix-print tr {
+    break-inside: avoid;
+  }
+  .matrix-print td div {
+    font-size: 8pt;
+    color: #333;
+  }
+}

@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { CostingError, convert, costPerUsableUnit, isValidTarget, type Unit } from './costing';
+import { cleanMatrix, type DishMatrix } from './allergens';
 import { toPurchasedItem, type Ingredient } from './ingredients';
 import { parseAmount } from './parse';
 
@@ -44,6 +45,8 @@ export interface Dish {
   makesUnit?: Unit;
   /** Menu check-up: plates sold in the period being checked. */
   sold?: string;
+  /** Food matrix: allergens and the front-of-house description (dishes only). */
+  matrix?: DishMatrix;
 }
 
 export const MAX_LINES = 80;
@@ -177,7 +180,7 @@ export function newId(): string {
 
 // ---------- Database ----------
 
-const COLUMNS = 'id, name, kind, lines, menu_price, target_pct, makes_qty, makes_unit, sold';
+const COLUMNS = 'id, name, kind, lines, menu_price, target_pct, makes_qty, makes_unit, sold, matrix';
 
 function fromRow(row: Record<string, unknown>): Dish {
   return {
@@ -190,6 +193,7 @@ function fromRow(row: Record<string, unknown>): Dish {
     makesQty: row.makes_qty == null ? '' : String(row.makes_qty),
     makesUnit: (row.makes_unit as Unit) ?? 'floz',
     sold: row.sold == null ? '' : String(row.sold),
+    matrix: cleanMatrix(row.matrix),
   };
 }
 
@@ -210,6 +214,7 @@ export function toRow(dish: Dish, venueId: string) {
     makes_qty: sub && makes != null && makes > 0 ? makes : null,
     makes_unit: sub ? dish.makesUnit ?? 'floz' : null,
     sold: !sub && sold != null && sold >= 0 ? sold : null,
+    matrix: sub ? {} : cleanMatrix(dish.matrix),
   };
 }
 

@@ -28,6 +28,8 @@ type Events = {
   inventory_import_read: { via: 'sheet' | 'ai'; rows: number };
   inventory_imported: { lines: number; new_items: number; matched: number };
   inventory_exported: { format: 'excel' | 'pdf' | 'google_sheets' };
+  matrix_checked: { allergens: number; from: 'plate' | 'matrix' };
+  matrix_exported: { format: 'print' | 'pdf'; dishes: number };
 };
 
 export function track<E extends keyof Events>(event: E, props: Events[E]): void {
