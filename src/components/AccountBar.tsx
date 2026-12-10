@@ -7,6 +7,7 @@ import { markVenuePicked } from "@/lib/venues";
 import { useAuth } from "./AuthProvider";
 import { useVenue } from "./VenueProvider";
 import SignInForm from "./SignInForm";
+import { PlanBadge } from "./Upgrade";
 import { inputClass } from "./ui";
 
 /**
@@ -190,6 +191,7 @@ export default function AccountBar() {
           Sign out
         </button>
       </div>
+      <PlanBadge />
       {adding && (
         <div
           className="flex flex-wrap items-center gap-2"

@@ -1,5 +1,6 @@
 import { parseSheetsLink, sheetsCsvUrl } from '@/lib/inventory-import';
 import { errorResponse, getAdminDb, userFromRequest } from '@/lib/server/auth';
+import { hasSearwisePro, ownVenue, PRO_ONLY } from '@/lib/server/pro';
 
 export const maxDuration = 30;
 
@@ -19,7 +20,8 @@ export async function POST(req: Request) {
   const user = await userFromRequest(req, db);
   if (!user) return errorResponse(401, 'Sign in first, then try again.');
 
-  const body = (await req.json().catch(() => null)) as { link?: unknown } | null;
+  const body = (await req.json().catch(() => null)) as { link?: unknown; venueId?: unknown } | null;
+  if (!(await hasSearwisePro(db, user.id, await ownVenue(db, user.id, body?.venueId)))) return errorResponse(402, PRO_ONLY.inventory);
   const sheet = typeof body?.link === 'string' ? parseSheetsLink(body.link) : null;
   if (!sheet) return errorResponse(400, 'Paste the link from your browser’s address bar while the sheet is open (it starts with https://docs.google.com/spreadsheets/).');
 

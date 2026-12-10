@@ -20,6 +20,15 @@ alter table public.venues enable row level security;
 create policy rv on public.venues for select to authenticated using ((select auth.uid()) = user_id);
 insert into auth.users values ('aaaaaaaa-0000-0000-0000-000000000001','a@x.com'),('bbbbbbbb-0000-0000-0000-000000000002','b@x.com');
 insert into public.venues (id,user_id,name) values ('aaaaaaaa-1111-0000-0000-000000000001','aaaaaaaa-0000-0000-0000-000000000001','A kitchen'),('bbbbbbbb-1111-0000-0000-000000000002','bbbbbbbb-0000-0000-0000-000000000002','B kitchen');
+-- Shakewise's billing tables, as they are live (004, 014, 015 in the Shakewise repo)
+create table public.subscriptions (user_id uuid not null references auth.users(id) on delete cascade, venue_id uuid references public.venues(id), stripe_customer_id text not null, stripe_subscription_id text primary key, status text not null, price_id text, current_period_end timestamptz, cancel_at_period_end boolean not null default false, cancel_at timestamptz);
+grant select on public.subscriptions to authenticated;
+alter table public.subscriptions enable row level security;
+create policy rs on public.subscriptions for select to authenticated using ((select auth.uid()) = user_id);
+create table public.app_settings (id boolean primary key default true check (id), inventory_requires_pro boolean not null default false, pro_required_from timestamptz);
+insert into public.app_settings default values;
+create table public.pro_codes (code text primary key, days int not null default 30, redeemed_by uuid references auth.users(id), redeemed_at timestamptz, pro_until timestamptz);
+alter table public.pro_codes enable row level security;
 
 \i supabase/001_food_ingredients_and_dishes.sql
 \i supabase/002_food_dishes_sold.sql
@@ -31,6 +40,8 @@ insert into public.venues (id,user_id,name) values ('aaaaaaaa-1111-0000-0000-000
 \i supabase/004_food_inventory.sql
 \i supabase/005_food_matrix.sql
 \i supabase/005_food_matrix.sql
+\i supabase/006_billing.sql
+\i supabase/006_billing.sql
 
 -- The server (service_role) logs one scan for each user
 set role service_role;
@@ -99,3 +110,37 @@ select set_config('request.jwt.claim.sub','aaaaaaaa-0000-0000-0000-000000000001'
 select 'A counts after B tried to delete (expect 1)' as t, count(*) from public.food_counts;
 delete from public.food_ingredients where name = 'Salmon';
 select 'A deliveries after removing Salmon (expect 0)' as t, count(*) from public.food_deliveries;
+
+-- Billing (006). During the beta A saved a count above with no subscription. Now billing starts.
+reset role;
+update public.app_settings set pro_required_from = now() - interval '1 day';
+-- A Shakewise-only subscription (no product, as old rows are) doesn't give Searwise Pro
+insert into public.subscriptions (user_id, venue_id, stripe_customer_id, stripe_subscription_id, status) values ('aaaaaaaa-0000-0000-0000-000000000001','aaaaaaaa-1111-0000-0000-000000000001','cus_a','sub_a','active');
+set role authenticated;
+select set_config('request.jwt.claim.sub','aaaaaaaa-0000-0000-0000-000000000001',false);
+-- No Searwise Pro: EXPECT ERROR (row-level security)
+insert into public.food_counts (venue_id, note) values ('aaaaaaaa-1111-0000-0000-000000000001', 'after beta, shakewise only');
+select 'A can still read counts on free (expect 1)' as t, count(*) from public.food_counts;
+-- The venue switches to the bundle: ok
+reset role;
+update public.subscriptions set product = 'bundle' where stripe_subscription_id = 'sub_a';
+-- A made-up product: EXPECT ERROR (check constraint)
+update public.subscriptions set product = 'cocktails' where stripe_subscription_id = 'sub_a';
+set role authenticated;
+select set_config('request.jwt.claim.sub','aaaaaaaa-0000-0000-0000-000000000001',false);
+insert into public.food_counts (venue_id, note) values ('aaaaaaaa-1111-0000-0000-000000000001', 'bundle');
+select 'A counts with the bundle (expect 2)' as t, count(*) from public.food_counts;
+-- B has a Pro code: ok
+reset role;
+insert into public.pro_codes (code, redeemed_by, pro_until) values ('CODE-B','bbbbbbbb-0000-0000-0000-000000000002', now() + interval '10 days');
+set role authenticated;
+select set_config('request.jwt.claim.sub','bbbbbbbb-0000-0000-0000-000000000002',false);
+insert into public.food_counts (venue_id, note) values ('bbbbbbbb-1111-0000-0000-000000000002', 'code');
+select 'B counts with a code (expect 1)' as t, count(*) from public.food_counts;
+-- The code runs out: EXPECT ERROR
+reset role;
+update public.pro_codes set pro_until = now() - interval '1 minute';
+set role authenticated;
+select set_config('request.jwt.claim.sub','bbbbbbbb-0000-0000-0000-000000000002',false);
+insert into public.food_counts (venue_id, note) values ('bbbbbbbb-1111-0000-0000-000000000002', 'expired code');
+select 'B counts after the code ran out (expect 1)' as t, count(*) from public.food_counts;

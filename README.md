@@ -29,10 +29,11 @@ Built and tested by [Steven Sorrentini](https://github.com/stevesorrentini-droid
 | **Food matrix**: its own tab. After a plate is saved, Searwise suggests its allergens (the nine US major allergens, plus gluten) from its own name and the names of its ingredients and sub-recipes, all the way down (butter in the beurre blanc is milk; soy sauce is soy and wheat; furikake is sesame and fish), and the chef confirms each one as contains, can be left off, or not in it, with a description and a note for servers. Only checked dishes print, on white paper or as a PDF, and a dish asks to be checked again when a new ingredient brings a new allergen | `src/components/FoodMatrix.tsx`, `src/components/PlateAllergens.tsx`, `src/lib/allergens.ts`, `src/lib/matrix-export.ts` | Done |
 | **Switch to Shakewise signed in**: "Shakewise ↗" in the header. The server makes a one-time sign-in pass (Supabase `generateLink`, nothing emailed) and sends you to Shakewise's fixed address with it in the #fragment; Shakewise trades it for its own session and opens the same venue. Arriving from Shakewise works the same way | `src/lib/app-switch.ts`, `src/app/api/switch/route.ts` | Done |
 | **The Pass**: signed in with more than one venue, every venue on one screen: its menu food cost % (and how many dishes are over target), its last count, and a line for its bar in Shakewise with a **Bar ↗** door. Pick one to open its kitchen; "All venues" goes back. One venue goes straight to the kitchen | `src/components/ThePass.tsx`, `src/lib/pass.ts` | Done |
+| **Searwise Pro** ($49/month per venue, or $69 with Shakewise Pro): invoice scanning and inventory. Everything else stays free. Free during the beta until January 1, 2027, then a 30-day trial (card needed). A venue already on Shakewise Pro adds Searwise to the same Stripe subscription (switched to the bundle price, prorated) instead of paying twice. Pro codes from Shakewise cover both apps. Terms at `/terms` | `src/lib/billing.ts`, `src/components/PlanProvider.tsx`, `src/components/Upgrade.tsx`, `src/app/api/billing/`, `src/app/terms/page.tsx` | Done |
 
 ## Database
 
-Searwise shares Shakewise's Supabase project. Its migrations only **add** `food_` tables and never change a Shakewise table. They reuse Shakewise's `venues` table and `my_venue()` check, so an account can only see and write its own venues' rows.
+Searwise shares Shakewise's Supabase project. Its migrations only **add** `food_` tables, with one exception: `006` adds a nullable `product` column to Shakewise's `subscriptions` table, so each subscription says which app it's for. They reuse Shakewise's `venues` table and `my_venue()` check, so an account can only see and write its own venues' rows.
 
 | File | What it adds |
 | --- | --- |
@@ -41,6 +42,7 @@ Searwise shares Shakewise's Supabase project. Its migrations only **add** `food_
 | `supabase/003_food_invoice_scans.sql` | `food_invoice_scans`: one row per invoice read, for the 30-a-day limit. Only the server writes it |
 | `supabase/005_food_matrix.sql` | `matrix` on `food_dishes`: each dish's allergens, description and front-of-house note (an object, kept small) |
 | `supabase/004_food_inventory.sql` | `area` on `food_ingredients`; `food_counts` (each count, with prices as they were that day); `food_deliveries` (what came in on scanned invoices) |
+| `supabase/006_billing.sql` | `product` on `subscriptions` (`searwise`, `shakewise`, `bundle`; empty means Shakewise); `searwise_inventory_allowed(venue)`; saving counts and deliveries needs Searwise Pro once billing starts (the same `app_settings` switch as Shakewise) |
 
 Run each file once in Supabase (SQL Editor → New query → paste → Run) before the code that uses it goes live. Each is safe to run twice.
 
@@ -61,6 +63,17 @@ ANTHROPIC_API_KEY=sk-ant-...        # console.anthropic.com → API Keys (about 
 ```
 
 Without them, Scan an invoice says it isn't set up yet, and the sample invoice still works.
+
+Payments use the same Stripe account as Shakewise. Shakewise's Stripe webhook records every subscription (with its `product` from the subscription's metadata), so Searwise needs no webhook of its own:
+
+```
+STRIPE_SECRET_KEY=sk_...              # secret: Stripe → Developers → API keys (same as Shakewise)
+STRIPE_SEARWISE_PRICE_ID=price_...    # "Searwise Pro", $49/month
+STRIPE_BUNDLE_PRICE_ID=price_...      # "Searwise + Shakewise Pro", $69/month (Shakewise needs it too)
+NEXT_PUBLIC_BILLING_STARTS=2027-01-01T05:00:00Z   # or NEXT_PUBLIC_BILLING_ENABLED=true
+```
+
+Before billing starts, try the paid screens in your own browser with `?billing=preview` (and `?billing=off` to stop).
 
 ## How it's tested
 

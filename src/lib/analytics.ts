@@ -30,6 +30,9 @@ type Events = {
   inventory_exported: { format: 'excel' | 'pdf' | 'google_sheets' };
   matrix_checked: { allergens: number; from: 'plate' | 'matrix' };
   matrix_exported: { format: 'print' | 'pdf'; dishes: number };
+  checkout_returned: { result: 'success' | 'cancelled' };
+  upgrade_clicked: { product: string };
+  billing_portal_opened: { product: string };
 };
 
 export function track<E extends keyof Events>(event: E, props: Events[E]): void {

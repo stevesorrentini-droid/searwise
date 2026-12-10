@@ -1,6 +1,7 @@
 import { cleanInvoice, INVOICE_TYPES, MAX_INVOICE_BYTES, type InvoiceMediaType } from '@/lib/invoice';
 import { errorResponse, getAdminDb, userFromRequest } from '@/lib/server/auth';
 import { getAnthropic, readInvoiceWithAI } from '@/lib/server/invoice-ai';
+import { hasSearwisePro, ownVenue, PRO_ONLY } from '@/lib/server/pro';
 
 // Reading a 2-page invoice usually takes 10 to 30 seconds.
 export const maxDuration = 60;
@@ -18,13 +19,16 @@ export async function POST(req: Request) {
   if (!user) return errorResponse(401, 'Sign in first, then try again.');
 
   let file: File | null = null;
+  let venueField: unknown = null;
   try {
     const form = await req.formData();
     const value = form.get('file');
     file = value instanceof File ? value : null;
+    venueField = form.get('venue');
   } catch {
     file = null;
   }
+  if (!(await hasSearwisePro(db, user.id, await ownVenue(db, user.id, venueField)))) return errorResponse(402, PRO_ONLY.invoices);
   if (!file) return errorResponse(400, 'Choose a photo or PDF of the invoice.');
   if (!(INVOICE_TYPES as readonly string[]).includes(file.type)) return errorResponse(415, 'Use a photo (JPG or PNG) or a PDF.');
   if (file.size > MAX_INVOICE_BYTES) return errorResponse(413, 'That file is over 4 MB. Try a smaller PDF or a photo.');
