@@ -24,6 +24,10 @@ type Events = {
   inventory_count_saved: { lines: number; with_sales: boolean };
   deliveries_logged: { lines: number };
   invoice_saved: { added: number; updated: number; failed: number; rises: number; dishes_over: number };
+  inventory_import_started: { kind: 'excel' | 'csv' | 'pdf' | 'photo' | 'google_sheets' };
+  inventory_import_read: { via: 'sheet' | 'ai'; rows: number };
+  inventory_imported: { lines: number; new_items: number; matched: number };
+  inventory_exported: { format: 'excel' | 'pdf' | 'google_sheets' };
 };
 
 export function track<E extends keyof Events>(event: E, props: Events[E]): void {

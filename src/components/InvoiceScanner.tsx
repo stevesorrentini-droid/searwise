@@ -54,7 +54,7 @@ const CATEGORY_OPTIONS: { value: LineCategory; label: string }[] = [
 const signed = (n: number) => `${n >= 0 ? '+' : '−'}${Math.round(Math.abs(n) * 100)}%`;
 
 /** Photos are shrunk in the browser (max 2400 px, JPEG) so they upload fast and fit the 4 MB limit. */
-async function prepareFile(file: File): Promise<{ blob: Blob; name: string } | { error: string }> {
+export async function prepareFile(file: File): Promise<{ blob: Blob; name: string } | { error: string }> {
   if (file.type === 'application/pdf') {
     return file.size > MAX_INVOICE_BYTES ? { error: 'That PDF is over 4 MB. Try a smaller one, or a photo of each page.' } : { blob: file, name: file.name };
   }

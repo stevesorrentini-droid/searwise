@@ -16,6 +16,9 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.19.0",
     "@supabase/supabase-js": "^2.120.0",
+    "fflate": "^0.8.4",
+    "jspdf": "^4.2.1",
+    "jspdf-autotable": "^5.0.9",
     "next": "16.4.6",
     "react": "19.3.0",
     "react-dom": "19.3.0"
