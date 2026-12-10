@@ -23,7 +23,7 @@ Built and tested by [Steven Sorrentini](https://github.com/stevesorrentini-droid
 | **Guest work moves in**: ingredients and dishes made before signing in move into the venue, still linked | `src/components/KitchenProvider.tsx` | Done |
 | **Sub-recipes**: sauces, stocks and dressings costed per batch ("makes 32 fl oz") and used in any dish by the ounce or cup; they can nest, and a price change flows through every plate that uses them | `src/components/PlateCalculator.tsx`, `src/lib/dishes.ts` | Done |
 | **Menu check-up**: every dish on one screen, worst food cost % first, the price that fixes anything over target, and Star / Plowhorse / Puzzle / Dog once plates sold are entered | `src/components/MenuCheck.tsx`, `src/lib/menu-check.ts` | Done |
-| Invoice scanning | — | Phase 3 |
+| **Invoice scanning**: a photo or PDF from Sysco, US Foods or any vendor is read by AI (packs like "4/5 LB" multiplied out, catch weight saved per lb), matched to your ingredients, checked line by line, then saved; shows the prices that rose and the dishes they push over target. A built-in sample invoice works with no account | `src/components/InvoiceScanner.tsx`, `src/lib/invoice.ts`, `src/app/api/invoices/read/route.ts` | Done |
 | Inventory | — | Phase 4 |
 
 ## Database
@@ -34,6 +34,7 @@ Searwise shares Shakewise's Supabase project. Its migrations only **add** `food_
 | --- | --- |
 | `supabase/001_food_ingredients_and_dishes.sql` | `food_ingredients`, `food_dishes`, with row-level security |
 | `supabase/002_food_dishes_sold.sql` | `sold` on `food_dishes`: plates sold, for the menu check-up |
+| `supabase/003_food_invoice_scans.sql` | `food_invoice_scans`: one row per invoice read, for the 30-a-day limit. Only the server writes it |
 
 Run each file once in Supabase (SQL Editor → New query → paste → Run) before the code that uses it goes live. Each is safe to run twice.
 
@@ -46,16 +47,25 @@ NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=...
 
 Without them the calculators still work and the sign-in button is hidden.
 
+Invoice scanning also needs two **secret** keys. They are read only on the server and must never start with `NEXT_PUBLIC_`:
+
+```
+SUPABASE_SECRET_KEY=sb_secret_...   # Supabase → Project Settings → API Keys → Secret keys
+ANTHROPIC_API_KEY=sk-ant-...        # console.anthropic.com → API Keys (about 4¢ per invoice)
+```
+
+Without them, Scan an invoice says it isn't set up yet, and the sample invoice still works.
+
 ## How it's tested
 
 The costing math decides real menu prices, so it is tested first and hardest.
 
 | Layer | What it checks | Tool | Count |
 | --- | --- | --- | --- |
-| Unit | Every costing function against answers worked out by hand: unit conversions, yield %, sub-recipes that nest, loops that must be refused, rounding of suggested prices, menu engineering groups. Price-list rules (the same ones the database enforces), dishes linked to the price list repricing, and falling back when an ingredient is deleted. Saved sub-recipes: cost per fl oz or cup, nesting, a butter price change reaching the plate, loops, deleted or unsized sub-recipes, volume used by weight. The menu check-up's order, fixes, averages and groups | Playwright test runner, no browser | 53 |
-| End-to-end, desktop | A cook's real flows: the example plate, changing a yield, building a plate from blank, signing in with the emailed code, building a price list as a guest, adding, editing and removing ingredients signed in, a dish repricing when an ingredient's price changes, saving and reopening dishes, guest work moving into the account, building a sauce and using it in a plate, a sauce price change reaching the menu check-up, plates sold sorting dishes into Stars and Dogs | Playwright, Chromium | 25 |
-| End-to-end, phone | The same flows on a phone-sized screen (Pixel 7) | Playwright, Chromium | 25 |
-| Database rules | Runs the migrations twice on a local Postgres and acts as two signed-in users: nobody sees or changes another account's ingredients or dishes, nobody writes into someone else's venue, impossible values (a 150% yield, a made-up unit, negative plates sold) are refused, signed-out visitors get nothing | `supabase/tests/food_access.sql` | 1 script |
+| Unit | Every costing function against answers worked out by hand: unit conversions, yield %, sub-recipes that nest, loops that must be refused, rounding of suggested prices, menu engineering groups. Price-list rules (the same ones the database enforces), dishes linked to the price list repricing, and falling back when an ingredient is deleted. Saved sub-recipes: cost per fl oz or cup, nesting, a butter price change reaching the plate, loops, deleted or unsized sub-recipes, volume used by weight. The menu check-up's order, fixes, averages and groups. Invoice lines: catch weight, credits, free goods, non-food, missing packs, repeated lines, unit spellings, matching by name and price, never overwriting an ingredient bought another way, and the price rises and dishes the sample invoice moves | Playwright test runner, no browser | 71 |
+| End-to-end, desktop | A cook's real flows: the example plate, changing a yield, building a plate from blank, signing in with the emailed code, building a price list as a guest, adding, editing and removing ingredients signed in, a dish repricing when an ingredient's price changes, saving and reopening dishes, guest work moving into the account, building a sauce and using it in a plate, a sauce price change reaching the menu check-up, plates sold sorting dishes into Stars and Dogs, scanning an invoice (with the AI mocked) through review, fixes and save, a photo shrunk before upload, files that are too big, a lost connection, the sample invoice signed out, and the API refusing anyone not signed in | Playwright, Chromium | 32 |
+| End-to-end, phone | The same flows on a phone-sized screen (Pixel 7) | Playwright, Chromium | 32 |
+| Database rules | Runs the migrations twice on a local Postgres and acts as two signed-in users: nobody sees or changes another account's ingredients or dishes, nobody writes into someone else's venue, impossible values (a 150% yield, a made-up unit, negative plates sold) are refused, nobody can write or delete their own invoice-scan log to get around the daily limit, signed-out visitors get nothing | `supabase/tests/food_access.sql` | 1 script |
 | Static | Lint and the TypeScript check in the production build | ESLint, TypeScript | — |
 
 Testing choices:
@@ -66,6 +76,8 @@ Testing choices:
 - **Signed-in flows without a real inbox or database.** The test server runs against a stand-in Supabase project, and every call is answered in the browser with fakes (`tests/helpers.ts`, ported from Shakewise). Tests check what would have been sent, e.g. that a new ingredient goes to the open venue. The real database rules are tested separately on Postgres.
 - **Tests run beside the dev server.** Tests start their own server on port 3100 with their own build folder, so `npm run dev` can keep running.
 - **Wait for the page before clicking.** Adding the Ingredients tab made the page a little slower to become interactive, and two phone tests started clicking a tab before React was listening. Same lesson as Shakewise: every test waits for `data-hydrated="true"` first. Caught by running the suite three times from a cold start before shipping.
+- **The AI is never called in tests.** The invoice tests answer `/api/invoices/read` with what the reader returns, and the reading rules (`src/lib/invoice.ts`) are plain functions tested on their own. A fake read can't drift from a real one because the server runs every read through the same cleaner.
+- **A test that caught a duplicate.** "Hellmann's Mayo 4/1 GAL" and "Hellmanns mayo" didn't compare equal, because gallon packs weren't stripped from names, so the same product would have been added twice. Found by a unit test before any screen was built.
 - **A test that caught a bad message.** A sauce that uses itself through another sauce showed "has a line that can't be costed" instead of naming the loop. The unit test for it failed, and the fix passes the loop message up. Explaining what to fix is part of the behavior.
 - **CI on every push.** GitHub Actions runs lint, the production build, unit tests, then the end-to-end tests against the production build. A failed run uploads the Playwright report.
 

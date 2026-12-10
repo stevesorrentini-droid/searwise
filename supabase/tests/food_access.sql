@@ -6,6 +6,7 @@
 -- Minimal Supabase + Shakewise stand-ins
 do $$ begin create role authenticated nologin; exception when duplicate_object then null; end $$;
 do $$ begin create role anon nologin; exception when duplicate_object then null; end $$;
+do $$ begin create role service_role nologin bypassrls; exception when duplicate_object then null; end $$;
 create schema auth;
 create table auth.users (id uuid primary key, email text);
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
@@ -24,6 +25,15 @@ insert into public.venues (id,user_id,name) values ('aaaaaaaa-1111-0000-0000-000
 \i supabase/002_food_dishes_sold.sql
 -- 002 again: safe to run twice
 \i supabase/002_food_dishes_sold.sql
+\i supabase/003_food_invoice_scans.sql
+\i supabase/003_food_invoice_scans.sql
+
+-- The server (service_role) logs one scan for each user
+set role service_role;
+insert into public.food_invoice_scans (user_id, media_type, bytes, line_count) values
+  ('aaaaaaaa-0000-0000-0000-000000000001','application/pdf',1000,12),
+  ('bbbbbbbb-0000-0000-0000-000000000002','image/jpeg',2000,8);
+reset role;
 
 \set ON_ERROR_STOP 0
 set role authenticated;
@@ -42,6 +52,11 @@ update public.food_dishes set sold = 90 where name = 'Seared salmon';
 update public.food_dishes set sold = -1 where name = 'Seared salmon';
 update public.food_dishes set sold = 2000000 where name = 'Seared salmon';
 select 'A dish sold (expect 90)' as t, sold from public.food_dishes;
+-- Scan log: A sees only A's scan, and can't write one (that would dodge the daily limit): EXPECT ERROR
+select 'A sees own scans (expect 1)' as t, count(*) from public.food_invoice_scans;
+insert into public.food_invoice_scans (user_id, media_type, bytes) values ('aaaaaaaa-0000-0000-0000-000000000001','application/pdf',1);
+delete from public.food_invoice_scans;
+select 'A scans after delete attempt (expect 1)' as t, count(*) from public.food_invoice_scans;
 -- A sub-recipe with its batch size
 insert into public.food_dishes (id,venue_id,name,kind,lines,makes_qty,makes_unit) values (gen_random_uuid(),'aaaaaaaa-1111-0000-0000-000000000001','Beurre blanc','sub','[]',32,'floz');
 -- B

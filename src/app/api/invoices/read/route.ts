@@ -1,0 +1,69 @@
+import { cleanInvoice, INVOICE_TYPES, MAX_INVOICE_BYTES, type InvoiceMediaType } from '@/lib/invoice';
+import { errorResponse, getAdminDb, userFromRequest } from '@/lib/server/auth';
+import { getAnthropic, readInvoiceWithAI } from '@/lib/server/invoice-ai';
+
+// Reading a 2-page invoice usually takes 10 to 30 seconds.
+export const maxDuration = 60;
+
+/** Scans per account per day. Each scan costs a few cents of AI time. */
+const DAILY_SCAN_LIMIT = 30;
+
+/** Reads a food distributor invoice photo or PDF and returns its lines for review. Nothing is saved here. */
+export async function POST(req: Request) {
+  const ai = getAnthropic();
+  const db = getAdminDb();
+  if (!ai || !db) return errorResponse(503, "Invoice scanning isn't set up yet. Add ingredients by hand for now.");
+
+  const user = await userFromRequest(req, db);
+  if (!user) return errorResponse(401, 'Sign in first, then try again.');
+
+  let file: File | null = null;
+  try {
+    const form = await req.formData();
+    const value = form.get('file');
+    file = value instanceof File ? value : null;
+  } catch {
+    file = null;
+  }
+  if (!file) return errorResponse(400, 'Choose a photo or PDF of the invoice.');
+  if (!(INVOICE_TYPES as readonly string[]).includes(file.type)) return errorResponse(415, 'Use a photo (JPG or PNG) or a PDF.');
+  if (file.size > MAX_INVOICE_BYTES) return errorResponse(413, 'That file is over 4 MB. Try a smaller PDF or a photo.');
+
+  const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  const { count, error: countError } = await db
+    .from('food_invoice_scans')
+    .select('id', { count: 'exact', head: true })
+    .eq('user_id', user.id)
+    .gte('created_at', since);
+  if (countError) {
+    console.error('Invoice scan count failed', countError);
+    return errorResponse(503, "Invoice scanning isn't set up yet (the scan log table is missing). Add ingredients by hand for now.");
+  }
+  if ((count ?? 0) >= DAILY_SCAN_LIMIT) {
+    return errorResponse(429, `That's ${DAILY_SCAN_LIMIT} invoices today, the daily limit. Try again tomorrow.`);
+  }
+
+  try {
+    const base64 = Buffer.from(await file.arrayBuffer()).toString('base64');
+    const raw = await readInvoiceWithAI(ai, { base64, mediaType: file.type as InvoiceMediaType });
+    const invoice = cleanInvoice(raw);
+    await db.from('food_invoice_scans').insert({ user_id: user.id, media_type: file.type, bytes: file.size, line_count: invoice.lines.length });
+    return Response.json(invoice);
+  } catch (err) {
+    console.error('Invoice read failed', err);
+    return errorResponse(502, readFailureMessage(err));
+  }
+}
+
+/** Says what actually went wrong, so a setup problem never blames the photo. */
+function readFailureMessage(err: unknown): string {
+  const status = (err as { status?: number })?.status;
+  if (status === 429 || status === 529 || status === 503) return 'The invoice reader is busy. Try again in a minute.';
+  if (status && status >= 400 && status < 500 && status !== 413) {
+    return "Invoice scanning isn't working right now (a problem on Searwise's side, not your photo). Add ingredients by hand for now.";
+  }
+  if (err instanceof Error && err.message.startsWith('The invoice was too long')) {
+    return 'That invoice is too long to read at once. Try one page at a time.';
+  }
+  return "Couldn't read that invoice. Try a clearer, flatter photo, or the PDF.";
+}
