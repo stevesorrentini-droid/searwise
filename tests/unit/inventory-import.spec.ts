@@ -12,6 +12,9 @@ import {
   countUnitOf,
   findDate,
   findHeader,
+  classifyHeader,
+  monthEnd,
+  sheetChoices,
   lineFromRow,
   linesFromRead,
   newItemFor,
@@ -56,6 +59,9 @@ test.describe('Reading numbers, units and packs', () => {
     expect(parsePack('115 CT')).toEqual({ size: 115, unit: 'each' });
     expect(parsePack('15 DZ')).toEqual({ size: 180, unit: 'each' });
     expect(parsePack('6x64 oz')).toEqual({ size: 384, unit: 'oz' });
+    expect(parsePack('Bottle (750 Milliliters)')).toEqual({ size: 750, unit: 'ml' });
+    expect(parsePack('Bottle (750 Milliters)')).toEqual({ size: 750, unit: 'ml' });
+    expect(parsePack('1.75L')).toEqual({ size: 1.75, unit: 'L' });
     expect(parsePack('case')).toBeNull();
     expect(parsePack('')).toBeNull();
   });
@@ -81,6 +87,8 @@ test.describe('Reading numbers, units and packs', () => {
     expect(categoryOf('Shrimp 16/20')).toBe('seafood');
     expect(categoryOf('dry_goods')).toBe('dry_goods');
     expect(categoryOf('Paper')).toBeNull();
+    expect(categoryOf('Liquor')).toBe('beverage');
+    expect(categoryOf('Ginger')).toBe('produce');
   });
 
   test('dates in titles and file names', () => {
@@ -90,6 +98,15 @@ test.describe('Reading numbers, units and packs', () => {
     expect(findDate('30 November 2026')).toBe('2026-11-30');
     expect(findDate('2/30/2026')).toBeNull();
     expect(findDate('Week 12')).toBeNull();
+  });
+
+  test('a month and year in a tab or file name means the end of that month', () => {
+    expect(monthEnd('ZOTO WINE INV OCT 25')).toBe('2025-10-31');
+    expect(monthEnd('Hand Inventory_MAR26')).toBe('2026-03-31');
+    expect(monthEnd('INV FEB 24')).toBe('2024-02-29');
+    expect(monthEnd('November 2026')).toBe('2026-11-30');
+    expect(monthEnd('Inventory DEC 2099')).toBeNull();
+    expect(monthEnd('Written 2')).toBeNull();
   });
 });
 
@@ -109,11 +126,25 @@ test.describe('Finding the columns', () => {
     expect(columnOf('Storage Area')).toBe('area');
     expect(columnOf('Category')).toBe('category');
     expect(columnOf('Par')).toBe('par');
+    expect(columnOf('Counted in')).toBe('unit');
+  });
+
+  test('counts are ranked: what was counted, then end of month, then any count', () => {
+    expect(classifyHeader('ACTUAL TOTAL (CT)')).toEqual({ column: 'quantity', rank: 3 });
+    expect(classifyHeader('EOM TOTAL')).toEqual({ column: 'quantity', rank: 2 });
+    expect(classifyHeader('On Hand')).toEqual({ column: 'quantity', rank: 1 });
+    expect(classifyHeader('TOTAL ON-HAND')).toEqual({ column: 'total', rank: 0 });
+    expect(classifyHeader('SRT TOTAL')).toBeNull();
+    expect(classifyHeader('RCVD WEEK OF 2025-10-06')).toBeNull();
+    expect(classifyHeader('USAGE WEEK OF')).toBeNull();
+    expect(classifyHeader('UNDER OVER')).toBeNull();
+    expect(classifyHeader('COST %')).toBeNull();
+    expect(classifyHeader('BTL COST')).toEqual({ column: 'price', rank: 0 });
   });
 
   test('the header row is found below a title', () => {
     const grid = [['Inventory Nov 30, 2026'], [], ['Item', 'Count', 'Price'], ['Lemons', '40', '0.37']];
-    expect(findHeader(grid)).toEqual({ headerRow: 2, columns: { name: 0, quantity: 1, price: 2 } });
+    expect(findHeader(grid)).toMatchObject({ headerRow: 2, columns: { name: 0, quantity: 1, price: 2 } });
     expect(findHeader([['Name', 'Price'], ['x', '1']])).toBeNull();
   });
 });
@@ -174,6 +205,42 @@ test.describe('An Excel inventory', () => {
   test('not a workbook, or an old .xls', () => {
     expect(() => readXlsx(new TextEncoder().encode('Item,Count\nLemons,4'))).toThrow(SpreadsheetError);
     expect(() => readXlsx(fixture('inventory-old.xls'))).toThrow(SpreadsheetError);
+  });
+});
+
+test.describe('A monthly workbook with two header rows', () => {
+  test('the tabs to pick from, the counted column (EOM when ACTUAL is blank), and the category words', () => {
+    const { choices, pick } = sheetChoices(readXlsx(fixture('kitchen-monthly.xlsx')), 'kitchen-monthly.xlsx');
+    expect(choices.map((c) => [c.name, c.read.rows.length, c.read.date])).toEqual([
+      ['KITCHEN INV OCT 25', 3, '2025-10-31'],
+      ['KITCHEN INV NOV 25', 3, '2025-11-30'],
+      ['ORDER NOTES', 2, null],
+    ]);
+    expect(pick).toBe(0);
+    const lines = linesFromRead(choices[0].read);
+    expect(lines.map((l) => [l.name, l.quantity, l.countUnit, l.packSize, l.packUnit, l.price, l.category])).toEqual([
+      ['Chicken breast', 2.5, 'pack', 40, 'lb', 129.6, 'protein'],
+      ['Lemons', 1, 'pack', 115, 'each', 42, 'produce'],
+      ['Jasmine rice', 2, 'pack', 25, 'lb', 24.5, 'dry_goods'],
+    ]);
+    expect(lines[1].note).toBe('ACTUAL TOTAL (CT) is blank, so the count is from EOM TOTAL.');
+    expect(linesFromRead(choices[1].read).map((l) => l.quantity)).toEqual([1.5, 1, 4]);
+  });
+
+  test('sheets named for areas are offered together, first', () => {
+    const sheet = (rows: string[][]) => [['Item', 'Count'], ...rows];
+    const { choices, pick } = sheetChoices([
+      { name: 'Walk-in', rows: sheet([['Butter', '2'], ['Cream', '1']]) },
+      { name: 'Freezer', rows: sheet([['Shrimp', '3']]) },
+      { name: 'Notes', rows: [['nothing here']] },
+    ]);
+    expect(choices.map((c) => c.name)).toEqual(['All areas', 'Walk-in', 'Freezer']);
+    expect(pick).toBe(0);
+    expect(choices[0].read.rows.map((r) => [r.name, r.area])).toEqual([
+      ['Butter', 'Walk-in'],
+      ['Cream', 'Walk-in'],
+      ['Shrimp', 'Freezer'],
+    ]);
   });
 });
 

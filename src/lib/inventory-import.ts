@@ -109,8 +109,11 @@ function dozenFactor(text: string): number {
  * "24 CT" is 24 each, "15 DZ" is 180 each, "2/1 GAL" is 2 gal. Null when it can't tell.
  */
 export function parsePack(text: string): { size: number; unit: Unit } | null {
-  const t = text.trim().toLowerCase().replace(/\s+/g, ' ');
+  let t = text.trim().toLowerCase().replace(/\s+/g, ' ');
   if (!t) return null;
+  // "Bottle (750 Milliliters)": the size is in the brackets.
+  const inner = t.match(/\((\d[^)]*)\)/)?.[1];
+  if (inner) t = inner.trim();
   // 6/#10 (cans): six of them.
   const cans = t.match(/^(\d+(?:\.\d+)?)\s*\/\s*#\s*\d+\s*(?:cans?)?$/);
   if (cans) return { size: Number(cans[1]), unit: 'each' };
@@ -161,7 +164,7 @@ const CATEGORY_WORDS: [RegExp, IngredientCategory][] = [
   [/dairy|cheese|milk|egg|cream|butter|yogurt/, 'dairy'],
   [/dry|grocery|groceries|canned|spice|pantry|baking|\boil\b|pasta|grain|staple|rice|flour|sugar|salt|beans|lentil|vinegar|sauce|stock|broth|panko|breadcrumb|cornmeal|oats|honey|syrup/, 'dry_goods'],
   [/bakery|bread|pastry/, 'bakery'],
-  [/beverage|drink|coffee|tea|juice|soda|n\/a bev/, 'beverage'],
+  [/beverage|drink|coffee|\btea\b|juice|soda|n\/a bev|liquor|spirit|wine|beer|sake|vodka|\bgin\b|\brum\b|tequila|whisk|bourbon|scotch|mezcal|vermouth|liqueur|cordial|bitters|cider|soju|aperitif|amaro/, 'beverage'],
 ];
 
 /** "Meat & Poultry", "PRODUCE", "dry_goods" -> a category; anything else -> null. */
@@ -199,50 +202,120 @@ export function findDate(text: string): string | null {
   return null;
 }
 
+/**
+ * The last day of a month named with its year, the way inventory tabs and files are named:
+ * "INV OCT 25", "Inventory_MAR26", "November 2026". Null when there's none, or it's in the future.
+ */
+export function monthEnd(text: string): string | null {
+  const m = text.toLowerCase().replace(/_/g, ' ').match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?[\s_'-]*(\d{4}|\d{2})(?!\d)/);
+  if (!m) return null;
+  let y = Number(m[2]);
+  if (y < 100) y += 2000;
+  const month = MONTHS.indexOf(m[1]);
+  if (y < 2000 || y > 2100) return null;
+  const last = new Date(Date.UTC(y, month + 1, 0));
+  if (last.getTime() > Date.now()) return null;
+  return last.toISOString().slice(0, 10);
+}
+
 // ---------- Columns ----------
 
 export type Column = 'name' | 'quantity' | 'unit' | 'pack' | 'price' | 'total' | 'area' | 'category' | 'par';
 
-const IGNORED = /\b(code|sku|supc|upc|id|vendor ?#|item ?#|item ?no|item number|prev|previous|last|prior|begin|beginning|start|opening|variance|diff|difference|usage|used|order|ordered|received|purchases?)\b|#$/;
+const IGNORED =
+  /\b(code|sku|supc|upc|id|vendor ?#|item ?#|item ?no|item number|prev|previous|last|prior|begin|beginning|start|srt|opening|variance|diff|difference|usage|used|order|ordered|received|rcvd|purchases?|week of|over|under|retail|pricing|margin|mark ?up)\b|#$|%/;
+/** The count you want: what was physically counted. */
+const QTY_ACTUAL = /\b(actual|physical|counted|hand count)\b/;
+/** The count at the end of the period (eom: end of month), when there's no "actual" column. */
+const QTY_END = /\b(eom|end of month|ending|end|closing)\b/;
+const QTY = /\b(qty|quantity|count|on hand|onhand|inventory|inv|units|amount|amt|cases|ct)\b/;
 
-/** Which column a header is, or null when it's something to leave alone (codes, last week's count). */
-export function columnOf(header: string): Column | null {
-  const h = header.trim().toLowerCase().replace(/[_.:]+/g, ' ').replace(/\s+/g, ' ');
+/**
+ * Which column a header is, and for counts how sure (3: what was counted, 2: end of period,
+ * 1: any count). Null for something to leave alone: codes, last week's count, usage, costs in %.
+ */
+export function classifyHeader(header: string): { column: Column; rank: number } | null {
+  const h = header.trim().toLowerCase().replace(/[_.:()\-]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (!h) return null;
-  if (/\bpar\b/.test(h)) return 'par';
+  const as = (column: Column, rank = 0) => ({ column, rank });
+  if (/\bpar\b/.test(h)) return as('par');
   if (IGNORED.test(h)) return null;
-  if (/\b(total|extended|ext|value|subtotal)\b/.test(h) && !/\b(qty|quantity|count|units)\b/.test(h)) return 'total';
-  if (/\$/.test(h) && /\bamount\b/.test(h)) return 'total';
-  if (/\b(price|cost|rate)\b|\$ ?\//.test(h)) return 'price';
-  if (/\b(uom|u ?\/ ?m|unit of measure|count unit|inventory unit|inv unit|counted in|unit)\b/.test(h)) return 'unit';
-  if (/\b(qty|quantity|count|counted|on ?hand|onhand|ending|end|inventory|inv|units|amount|amt|cases|total count)\b/.test(h)) return 'quantity';
-  if (/\b(pack|pk|size|pack size|case size|packaging)\b/.test(h)) return 'pack';
-  if (/\b(location|area|storage|shelf|section|where|zone|room)\b/.test(h)) return 'area';
-  if (/\b(category|cat|type|group|class|department|dept|family)\b/.test(h)) return 'category';
-  if (/\b(item|description|desc|product|ingredient|name|article|goods)\b/.test(h)) return 'name';
+  if (/\$/.test(h) && /\bamount\b/.test(h)) return as('total');
+  if (/\b(counted in|count unit|counting unit)\b/.test(h)) return as('unit');
+  if (QTY_ACTUAL.test(h)) return as('quantity', 3);
+  if (QTY_END.test(h)) return as('quantity', 2);
+  if (/\b(total|extended|ext|value|subtotal)\b/.test(h) && !/\b(qty|quantity|count|units|ct)\b/.test(h)) return as('total');
+  if (/\b(price|cost|rate)\b|\$ ?\//.test(h)) return as('price');
+  if (/\b(uom|u ?\/ ?m|unit of measure|count unit|inventory unit|inv unit|counted in|unit)\b/.test(h)) return as('unit');
+  if (QTY.test(h)) return as('quantity', 1);
+  if (/\b(pack|pk|size|pack size|case size|packaging)\b/.test(h)) return as('pack');
+  if (/\b(location|area|storage|shelf|section|where|zone|room)\b/.test(h)) return as('area');
+  if (/\b(category|cat|type|group|class|department|dept|family)\b/.test(h)) return as('category');
+  if (/\b(item|description|desc|product|ingredient|name|article|goods)\b/.test(h)) return as('name');
   return null;
+}
+
+/** Which column a header is, or null when it's something to leave alone. */
+export function columnOf(header: string): Column | null {
+  return classifyHeader(header)?.column ?? null;
 }
 
 export interface Mapping {
   headerRow: number;
   columns: Partial<Record<Column, number>>;
+  /** A second count column, used when the first is blank on a row ("ACTUAL" blank, "EOM" filled). */
+  fallbackQuantity?: number;
+  /** The header text of each column (two header rows joined). */
+  headers: string[];
+  /** Every column headed like a category ("BEV CAT" and "CAT"): the one whose words are categories wins. */
+  categoryColumns: number[];
 }
 
-/** The header row (one of the first 25) with an item name and a count column, and the most columns known. */
+/** A header row's text, joined with the row above when that row is a group header ("EOM" over "TOTAL"). */
+function headerTexts(grid: Grid, r: number, joinAbove: boolean): string[] {
+  const row = grid[r] ?? [];
+  if (!joinAbove) return row.map((c) => c ?? '');
+  const above = grid[r - 1] ?? [];
+  const width = Math.max(row.length, above.length);
+  return Array.from({ length: width }, (_, c) => [above[c] ?? '', row[c] ?? ''].map((t) => t.trim()).filter(Boolean).join(' '));
+}
+
+/** A row of short labels in several columns: a group header, not a title. */
+function isGroupHeader(row: string[] | undefined): boolean {
+  const cells = (row ?? []).filter((c) => c && c.trim());
+  return cells.length >= 2 && cells.every((c) => c.trim().length <= 20);
+}
+
+/**
+ * The header row (one of the first 25) with an item name and a count column. Two-row headers
+ * ("EOM" over "TOTAL") are read together. The best count column is used: what was actually
+ * counted, then the end of period, then any count.
+ */
 export function findHeader(grid: Grid): Mapping | null {
   let best: Mapping | null = null;
   let bestScore = 0;
   for (let r = 0; r < Math.min(grid.length, 25); r++) {
-    const columns: Partial<Record<Column, number>> = {};
-    (grid[r] ?? []).forEach((cell, c) => {
-      const col = columnOf(cell ?? '');
-      if (col && columns[col] === undefined) columns[col] = c;
-    });
-    if (columns.name === undefined || columns.quantity === undefined) continue;
-    const score = Object.keys(columns).length;
-    if (score > bestScore) {
-      best = { headerRow: r, columns };
-      bestScore = score;
+    for (const joinAbove of r > 0 && isGroupHeader(grid[r - 1]) ? [false, true] : [false]) {
+      const headers = headerTexts(grid, r, joinAbove);
+      const columns: Partial<Record<Column, number>> = {};
+      const counts: { col: number; rank: number }[] = [];
+      const categoryColumns: number[] = [];
+      headers.forEach((cell, c) => {
+        const found = classifyHeader(cell);
+        if (!found) return;
+        if (found.column === 'quantity') counts.push({ col: c, rank: found.rank });
+        else if (found.column === 'category') categoryColumns.push(c);
+        if (found.column !== 'quantity' && columns[found.column] === undefined) columns[found.column] = c;
+      });
+      // Best count first; for the same kind, the one furthest left.
+      counts.sort((a, b) => b.rank - a.rank || a.col - b.col);
+      if (counts[0]) columns.quantity = counts[0].col;
+      if (columns.name === undefined || columns.quantity === undefined) continue;
+      const score = Object.keys(columns).length * 10 + counts[0].rank;
+      if (score > bestScore) {
+        best = { headerRow: r, columns, fallbackQuantity: counts[1]?.col, headers, categoryColumns };
+        bestScore = score;
+      }
     }
   }
   return best;
@@ -255,14 +328,22 @@ const TOTAL_ROW = /^(grand )?(sub ?)?totals?\b|^(inventory|category|section|area
  * "Produce"): it sets the area or category of the rows under it. Total rows are left out.
  * Null when no header with an item and a count column is found (then the AI reads it).
  */
-export function rowsFromGrid(grid: Grid, fileName = ''): ImportRead | null {
+export function rowsFromGrid(grid: Grid, fileName = '', sheetName = ''): ImportRead | null {
   const mapping = findHeader(grid);
   if (!mapping) return null;
-  const { headerRow, columns } = mapping;
+  const { headerRow, fallbackQuantity, headers } = mapping;
+  const columns = { ...mapping.columns };
+  if (mapping.categoryColumns.length > 1) {
+    // Of two category columns ("BEV CAT" with codes, "CAT" with SAKE, WINE), the one with words we know.
+    const sample = grid.slice(headerRow + 1, headerRow + 201);
+    const hits = (c: number) => sample.filter((row) => categoryOf(row[c] ?? '') !== null).length;
+    columns.category = mapping.categoryColumns.reduce((best, c) => (hits(c) > hits(best) ? c : best), mapping.categoryColumns[0]);
+  }
   const cell = (row: string[], col: Column) => (columns[col] === undefined ? '' : (row[columns[col]!] ?? '').trim());
 
   const above = grid.slice(0, headerRow).map((r) => r.join(' ')).join(' ');
-  const date = findDate(above) ?? findDate(fileName.replace(/[_]/g, ' '));
+  const file = fileName.replace(/[_]/g, ' ');
+  const date = findDate(above) ?? findDate(sheetName) ?? monthEnd(sheetName) ?? findDate(file) ?? monthEnd(file);
 
   let sectionArea = '';
   let sectionCategory = '';
@@ -290,6 +371,11 @@ export function rowsFromGrid(grid: Grid, fileName = ''): ImportRead | null {
 
     // "2 cs" in the count column: the number, and the unit when there's no unit column.
     let quantity = parseNumber(qtyText);
+    let note = '';
+    if (!qtyText && fallbackQuantity !== undefined && parseNumber(row[fallbackQuantity] ?? '') !== null) {
+      quantity = parseNumber(row[fallbackQuantity]);
+      note = `${headers[columns.quantity!] || 'Count'} is blank, so the count is from ${headers[fallbackQuantity] || 'the next count column'}.`;
+    }
     let unit = cell(row, 'unit');
     if (quantity === null && qtyText) {
       const m = qtyText.match(/^(\d+(?:\.\d+)?|\d+\s+\d+\/\d+|\d+\/\d+)\s*([a-z#. ]+)$/i);
@@ -308,29 +394,45 @@ export function rowsFromGrid(grid: Grid, fileName = ''): ImportRead | null {
       area: cell(row, 'area') || sectionArea,
       category: cell(row, 'category') || sectionCategory,
       par: parseNumber(cell(row, 'par')),
+      note,
     });
   }
   return { date, rows };
 }
 
-/** The sheet with the most usable rows, for workbooks with a sheet per area or a summary tab. */
-export function bestSheet(sheets: { name: string; rows: Grid }[], fileName = ''): ImportRead | null {
-  const reads = sheets
-    .map((s) => {
-      const read = rowsFromGrid(s.rows, fileName);
-      if (!read) return null;
-      // A sheet named after an area ("Freezer") places its rows there.
-      const area = areaOf(s.name) ? s.name : '';
-      return { ...read, rows: read.rows.map((r) => ({ ...r, area: r.area || area })) };
-    })
-    .filter((r): r is ImportRead => r !== null && r.rows.length > 0);
-  if (reads.length === 0) return null;
-  // Several sheets of items (one per area): all of them. Otherwise the biggest.
-  const itemSheets = reads.filter((r) => r.rows.length >= 3);
-  if (itemSheets.length > 1 && sheets.every((s) => !/summary|total/i.test(s.name))) {
-    return { date: reads.find((r) => r.date)?.date ?? null, rows: itemSheets.flatMap((r) => r.rows) };
+export interface SheetChoice {
+  name: string;
+  read: ImportRead;
+}
+
+/**
+ * The sheets of a workbook that have an inventory on them, for the chef to pick from. Sheets
+ * named after areas ("Walk-in", "Freezer") place their rows there, and are also offered together
+ * as "All areas" (first, as the default). Otherwise the sheet with the most items is the default.
+ */
+export function sheetChoices(sheets: { name: string; rows: Grid }[], fileName = ''): { choices: SheetChoice[]; pick: number } {
+  const choices: SheetChoice[] = sheets.flatMap((s) => {
+    const read = rowsFromGrid(s.rows, fileName, s.name);
+    if (!read || read.rows.length === 0) return [];
+    const area = areaOf(s.name) ? s.name : '';
+    return [{ name: s.name, read: { ...read, rows: read.rows.map((r) => ({ ...r, area: r.area || area })) } }];
+  });
+  const areaSheets = choices.filter((c) => areaOf(c.name));
+  if (areaSheets.length >= 2) {
+    const all = { name: 'All areas', read: { date: areaSheets.find((c) => c.read.date)?.read.date ?? null, rows: areaSheets.flatMap((c) => c.read.rows) } };
+    return { choices: [all, ...choices], pick: 0 };
   }
-  return reads.sort((a, b) => b.rows.length - a.rows.length)[0];
+  let pick = 0;
+  choices.forEach((c, i) => {
+    if (c.read.rows.length > choices[pick].read.rows.length) pick = i;
+  });
+  return { choices, pick };
+}
+
+/** The sheet Searwise would pick on its own, or null when no sheet has an inventory it can map. */
+export function bestSheet(sheets: { name: string; rows: Grid }[], fileName = ''): ImportRead | null {
+  const { choices, pick } = sheetChoices(sheets, fileName);
+  return choices[pick]?.read ?? null;
 }
 
 // ---------- Rows from the AI ----------

@@ -67,7 +67,8 @@ export function parseUnit(v: unknown): Unit | null {
     gram: 'g', grams: 'g', gm: 'g', kilo: 'kg', kilogram: 'kg', kilograms: 'kg',
     'fl oz': 'floz', 'fl. oz': 'floz', fz: 'floz',
     gallon: 'gal', gallons: 'gal', ga: 'gal', quart: 'qt', quarts: 'qt', cups: 'cup',
-    milliliter: 'ml', millilitre: 'ml', liter: 'L', litre: 'L', l: 'L', ltr: 'L',
+    milliliter: 'ml', millilitre: 'ml', milliliters: 'ml', millilitres: 'ml', milliters: 'ml', mls: 'ml',
+    liter: 'L', litre: 'L', liters: 'L', litres: 'L', l: 'L', ltr: 'L', ltrs: 'L',
     ea: 'each', ct: 'each', count: 'each', pc: 'each', pcs: 'each', piece: 'each',
   };
   return aliases[t] ?? null;

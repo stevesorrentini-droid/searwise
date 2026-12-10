@@ -65,4 +65,29 @@ with open(os.path.join(here, "inventory-sheets.csv"), "w", newline="") as f:
     w.writerow(["Dry storage", "Flour, all-purpose", "50#", "2", "bag", "$18.00", "Dry goods"])
     w.writerow(["", "", "", "", "", "", ""])
     w.writerow(["", "TOTAL", "", "", "", "$248.00", ""])
+# A monthly workbook the way many groups keep one: a tab per month, a two-row header ("EOM" over
+# "TOTAL"), weekly received and usage columns, an ACTUAL count that is sometimes left blank (then
+# EOM is used), two category columns (codes, then words), costs per case and per lb, and an
+# order-notes tab. Made-up items; the layout follows real restaurant-group sheets.
+wb = Workbook()
+wb.remove(wb.active)
+def month(title, counts):
+    ws = wb.create_sheet(title)
+    ws.append(["", "", "", "", "", "SRT", "RCVD WEEK OF", "", "USAGE WEEK OF", "", "EOM", "ACTUAL", "CS", "LB", "", "TOTAL"])
+    ws.append(["CAT", "CAT", "DESCRIPTION", "SIZE", "VENDOR", "TOTAL", datetime.date(2025, 10, 6), datetime.date(2025, 10, 13),
+               datetime.date(2025, 10, 6), datetime.date(2025, 10, 13), "TOTAL", "TOTAL (CT)", "COST", "COST", "COST %", "ON-HAND"])
+    items = [("KTB", "PROTEIN", "Chicken breast", "4/10 LB", "SYSCO", 129.60, 3.24),
+             ("KTB", "PRODUCE", "Lemons", "115 CT", "FRESHPOINT", 42.00, None),
+             ("KTB", "DRY GOODS", "Jasmine rice", "25 LB", "SYSCO", 24.50, 0.98)]
+    for (code, cat, name, size, vendor, cs, lb), (start, eom, actual) in zip(items, counts):
+        ws.append([code, cat, name, size, vendor, start, 1, None, 1, None, eom, actual, cs, lb, 0.3, None])
+        n = ws.max_row
+        ws[f"P{n}"] = f"=L{n}*M{n}"
+month("KITCHEN INV OCT 25", [(3, 3, 2.5), (2, 1, None), (4, 3, 2)])
+month("KITCHEN INV NOV 25", [(2.5, 2, 1.5), (1, 1, 1), (2, 2, 4)])
+notes = wb.create_sheet("ORDER NOTES")
+notes.append(["SYSCO - 10/10", "Description", "QTY"])
+notes.append(["", "Chicken breast", "2CS"])
+notes.append(["", "Jasmine rice", "1CS"])
+wb.save(os.path.join(here, "kitchen-monthly.xlsx"))
 print("made fixtures in", here)

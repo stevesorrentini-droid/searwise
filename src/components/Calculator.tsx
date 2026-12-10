@@ -7,6 +7,7 @@ import MenuCheck from '@/components/MenuCheck';
 import PlateCalculator from '@/components/PlateCalculator';
 import YieldCalculator from '@/components/YieldCalculator';
 import { useKitchen } from '@/components/KitchenProvider';
+import { onOpenInventoryImport } from '@/lib/nav';
 
 const TABS = [
   { id: 'plate', label: 'Plate cost' },
@@ -25,6 +26,8 @@ export default function Calculator() {
   const [hydrated, setHydrated] = useState(false);
   // eslint-disable-next-line react-hooks/set-state-in-effect -- marks the page interactive once React has hydrated
   useEffect(() => setHydrated(true), []);
+  // An "Upload inventory" button on another tab opens the Inventory tab.
+  useEffect(() => onOpenInventoryImport(() => setTab('inventory')), []);
 
   return (
     <div className="flex flex-col gap-6" data-hydrated={hydrated ? 'true' : 'false'}>
