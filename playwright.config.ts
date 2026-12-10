@@ -21,7 +21,7 @@ export default defineConfig({
     { name: 'phone', testIgnore: /unit\//, use: { ...devices['Pixel 7'] } },
   ],
   // Tests run their own server on port 3100 against a stand-in Supabase project ("searwise-test"),
-  // so they never touch the real database and never clash with `npm run dev` on port 3000.
+  // so they never touch the real database and never clash with `npm run dev` on port 3001.
   // The browser answers every Supabase call with fakes (tests/helpers.ts).
   webServer: process.env.BASE_URL
     ? undefined
