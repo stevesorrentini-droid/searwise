@@ -25,6 +25,8 @@ import {
 import { deleteCount, insertCount, listCounts, listDeliveries, type Delivery } from '@/lib/inventory-db';
 import { getSupabase } from '@/lib/supabase';
 import { useAuth } from './AuthProvider';
+import CountExport from './CountExport';
+import InventoryImport from './InventoryImport';
 import { useKitchen } from './KitchenProvider';
 import { useVenue } from './VenueProvider';
 import { DecimalInput, ErrorText, Field, Stat, inputClass } from './ui';
@@ -32,7 +34,8 @@ import { DecimalInput, ErrorText, Field, Stat, inputClass } from './ui';
 type Data = { venueId: string; counts: FoodCount[]; deliveries: Delivery[]; error?: string };
 
 type View =
-  | { kind: 'home'; openId?: string }
+  | { kind: 'home'; openId?: string; message?: string }
+  | { kind: 'importing' }
   | { kind: 'counting'; lines: CountLine[]; sales: SaleLine[]; note: string; date: string; hasPrevious: boolean; error?: string };
 
 const small = inputClass.replace('w-full ', '') + ' w-full min-w-0 py-1.5';
@@ -46,7 +49,7 @@ function today(): string {
 const dateText = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
 /** One count's results: value, what to order, and (from the second count on) usage and variance. */
-function CountReport({ count, counts, onDelete }: { count: FoodCount; counts: FoodCount[]; onDelete: () => Promise<void> }) {
+function CountReport({ count, counts, venueName, onDelete }: { count: FoodCount; counts: FoodCount[]; venueName: string; onDelete: () => Promise<void> }) {
   const { ingredients, dishes } = useKitchen();
   const [confirming, setConfirming] = useState(false);
   const [deleteError, setDeleteError] = useState('');
@@ -68,6 +71,8 @@ function CountReport({ count, counts, onDelete }: { count: FoodCount; counts: Fo
         </h2>
         {count.note && <p className="text-sm text-muted">{count.note}</p>}
       </div>
+
+      <CountExport count={count} venueName={venueName} />
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         <Stat label="On hand" value={formatMoney(value.total)} testId="report-value" />
@@ -172,6 +177,7 @@ function CountReport({ count, counts, onDelete }: { count: FoodCount; counts: Fo
 export default function InventoryView() {
   const { session, enabled, openSignIn } = useAuth();
   const { venue } = useVenue();
+  const venueName = venue?.name ?? '';
   const { ingredients, dishes, status: kitchenStatus } = useKitchen();
   const venueId = venue?.id ?? null;
   const [data, setData] = useState<Data | null>(null);
@@ -280,6 +286,18 @@ export default function InventoryView() {
     await deleteCount(db, id);
     setData((d) => (d ? { ...d, counts: d.counts.filter((c) => c.id !== id) } : d));
     setView({ kind: 'home' });
+  }
+
+  if (view.kind === 'importing') {
+    return (
+      <InventoryImport
+        onClose={() => setView({ kind: 'home' })}
+        onSaved={(saved, message) => {
+          setData((d) => (d ? { ...d, counts: [saved, ...d.counts].sort((a, b) => Date.parse(b.countedAt) - Date.parse(a.countedAt)) } : d));
+          setView({ kind: 'home', openId: saved.id, message });
+        }}
+      />
+    );
   }
 
   if (view.kind === 'counting') {
@@ -393,22 +411,37 @@ export default function InventoryView() {
           <h2 className="font-serif text-2xl text-cream">Inventory</h2>
           <p className="text-sm text-muted">
             {ingredients.length === 0
-              ? 'Add ingredients first (by hand or by scanning an invoice). They are what you count.'
+              ? 'Add ingredients first (by hand or by scanning an invoice), or bring in your last inventory from Excel, Google Sheets or a PDF.'
               : `${ingredients.length} ingredient${ingredients.length === 1 ? '' : 's'} to count, grouped by where they're kept.`}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={start}
-          disabled={ingredients.length === 0}
-          className="min-h-11 rounded-md bg-copper px-4 text-sm font-medium text-ink disabled:opacity-50"
-          data-testid="count-start"
-        >
-          Start a count
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={start}
+            disabled={ingredients.length === 0}
+            className="min-h-11 rounded-md bg-copper px-4 text-sm font-medium text-ink disabled:opacity-50"
+            data-testid="count-start"
+          >
+            Start a count
+          </button>
+          <button
+            type="button"
+            onClick={() => setView({ kind: 'importing' })}
+            className="min-h-11 rounded-md border border-line px-4 text-sm text-cream hover:border-copper"
+            data-testid="import-open"
+          >
+            Bring in an old inventory
+          </button>
+        </div>
       </section>
+      {view.kind === 'home' && view.message && (
+        <p className="text-sm text-good" role="status" data-testid="import-done">
+          {view.message}
+        </p>
+      )}
 
-      {openCount && <CountReport key={openCount.id} count={openCount} counts={counts} onDelete={() => remove(openCount.id)} />}
+      {openCount && <CountReport key={openCount.id} count={openCount} counts={counts} venueName={venueName} onDelete={() => remove(openCount.id)} />}
 
       {counts.length > 1 && (
         <div>
