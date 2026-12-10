@@ -89,7 +89,11 @@ export type Sent = { method: string; url: string; body: unknown };
  * A tiny fake of one table: GET returns `rows`; insert, upsert, update and delete change them.
  * Every write is recorded in the returned list, so a test can check what was sent.
  */
-export async function mockTable(page: Page, table: 'food_ingredients' | 'food_dishes', rows: Record<string, unknown>[]) {
+export async function mockTable(
+  page: Page,
+  table: 'food_ingredients' | 'food_dishes' | 'food_counts' | 'food_deliveries',
+  rows: Record<string, unknown>[],
+) {
   const sent: Sent[] = [];
   let next = 1;
   await page.route(`${API}/rest/v1/${table}**`, async (route: Route) => {

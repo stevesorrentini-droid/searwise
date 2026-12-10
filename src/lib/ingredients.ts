@@ -21,6 +21,20 @@ export const CATEGORY_LABELS: Record<IngredientCategory, string> = {
 
 export const CATEGORIES = Object.keys(CATEGORY_LABELS) as IngredientCategory[];
 
+/** Where an ingredient is kept. The count sheet goes area by area, the way a cook walks the kitchen. */
+export type StorageArea = 'walk_in' | 'freezer' | 'reach_in' | 'dry' | 'bar' | 'other';
+
+export const AREA_LABELS: Record<StorageArea, string> = {
+  walk_in: 'Walk-in cooler',
+  freezer: 'Freezer',
+  reach_in: 'Reach-ins and line',
+  dry: 'Dry storage',
+  bar: 'Bar',
+  other: 'Somewhere else',
+};
+
+export const AREAS = Object.keys(AREA_LABELS) as StorageArea[];
+
 export interface Ingredient {
   id: string;
   name: string;
@@ -33,6 +47,8 @@ export interface Ingredient {
   yield_pct: number;
   /** Packs to keep on hand (inventory). */
   par: number | null;
+  /** Where it's kept, for the count sheet. Missing on ingredients saved before inventory existed. */
+  area?: StorageArea | null;
 }
 
 export type IngredientInput = Omit<Ingredient, 'id'> & { id?: string };
@@ -55,6 +71,9 @@ export function validateIngredient(input: IngredientInput): string | null {
   }
   if (input.par != null && (!Number.isFinite(input.par) || input.par < 0 || input.par > 100000)) {
     return "Par can't be negative.";
+  }
+  if (input.area != null && !AREAS.includes(input.area)) {
+    return 'Pick where it is kept.';
   }
   return null;
 }
@@ -93,7 +112,7 @@ export function sameName(a: string, b: string): boolean {
 
 // ---------- Database ----------
 
-const COLUMNS = 'id, name, category, price, pack_size, pack_unit, yield_pct, par';
+const COLUMNS = 'id, name, category, price, pack_size, pack_unit, yield_pct, par, area';
 
 function fromRow(row: Record<string, unknown>): Ingredient {
   return {
@@ -105,6 +124,7 @@ function fromRow(row: Record<string, unknown>): Ingredient {
     pack_unit: row.pack_unit as Unit,
     yield_pct: Number(row.yield_pct),
     par: row.par == null ? null : Number(row.par),
+    area: row.area == null ? null : (row.area as StorageArea),
   };
 }
 

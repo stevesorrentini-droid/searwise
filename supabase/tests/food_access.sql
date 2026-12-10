@@ -27,6 +27,8 @@ insert into public.venues (id,user_id,name) values ('aaaaaaaa-1111-0000-0000-000
 \i supabase/002_food_dishes_sold.sql
 \i supabase/003_food_invoice_scans.sql
 \i supabase/003_food_invoice_scans.sql
+\i supabase/004_food_inventory.sql
+\i supabase/004_food_inventory.sql
 
 -- The server (service_role) logs one scan for each user
 set role service_role;
@@ -57,6 +59,18 @@ select 'A sees own scans (expect 1)' as t, count(*) from public.food_invoice_sca
 insert into public.food_invoice_scans (user_id, media_type, bytes) values ('aaaaaaaa-0000-0000-0000-000000000001','application/pdf',1);
 delete from public.food_invoice_scans;
 select 'A scans after delete attempt (expect 1)' as t, count(*) from public.food_invoice_scans;
+-- Inventory (004): where it's kept; a made-up area: EXPECT ERROR
+update public.food_ingredients set area = 'walk_in' where name = 'Salmon';
+update public.food_ingredients set area = 'garage' where name = 'Salmon';
+-- A count and a delivery in A's own venue: ok
+insert into public.food_counts (venue_id, note, lines) values ('aaaaaaaa-1111-0000-0000-000000000001', 'Monday close', '[{"name":"Salmon"}]');
+insert into public.food_deliveries (venue_id, ingredient_id, packs, vendor) values ('aaaaaaaa-1111-0000-0000-000000000001', (select id from public.food_ingredients where name = 'Salmon'), 2, 'Sysco');
+-- Into B's venue, a zero delivery, and a note over 500 characters: EXPECT ERROR x4
+insert into public.food_counts (venue_id) values ('bbbbbbbb-1111-0000-0000-000000000002');
+insert into public.food_deliveries (venue_id, ingredient_id, packs) values ('bbbbbbbb-1111-0000-0000-000000000002', (select id from public.food_ingredients where name = 'Salmon'), 1);
+insert into public.food_deliveries (venue_id, ingredient_id, packs) values ('aaaaaaaa-1111-0000-0000-000000000001', (select id from public.food_ingredients where name = 'Salmon'), 0);
+insert into public.food_counts (venue_id, note) values ('aaaaaaaa-1111-0000-0000-000000000001', repeat('x', 501));
+select 'A counts and deliveries (expect 1, 1)' as t, (select count(*) from public.food_counts), (select count(*) from public.food_deliveries);
 -- A sub-recipe with its batch size
 insert into public.food_dishes (id,venue_id,name,kind,lines,makes_qty,makes_unit) values (gen_random_uuid(),'aaaaaaaa-1111-0000-0000-000000000001','Beurre blanc','sub','[]',32,'floz');
 -- B
@@ -65,8 +79,16 @@ select 'B sees A ingredients' as t, count(*) from public.food_ingredients;
 select 'B sees A dishes' as t, count(*) from public.food_dishes;
 update public.food_ingredients set price = 0;
 update public.food_dishes set sold = 1;
+select 'B sees A counts, deliveries (expect 0, 0)', (select count(*) from public.food_counts), (select count(*) from public.food_deliveries);
+delete from public.food_counts;
 select 'B changed A sold (expect 0)', count(*) from public.food_dishes where sold = 1;
 select 'B updated rows (expect 0)', count(*) from public.food_ingredients where price = 0;
 -- anon
 reset role; set role anon;
 select count(*) from public.food_ingredients;
+-- Removing an ingredient removes its deliveries (as the owner)
+reset role; set role authenticated;
+select set_config('request.jwt.claim.sub','aaaaaaaa-0000-0000-0000-000000000001',false);
+select 'A counts after B tried to delete (expect 1)' as t, count(*) from public.food_counts;
+delete from public.food_ingredients where name = 'Salmon';
+select 'A deliveries after removing Salmon (expect 0)' as t, count(*) from public.food_deliveries;

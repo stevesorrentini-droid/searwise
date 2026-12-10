@@ -3,6 +3,8 @@
 import { useState } from 'react';
 import { formatMoney, formatPct, UNIT_LABELS, type Unit } from '@/lib/costing';
 import {
+  AREA_LABELS,
+  AREAS,
   CATEGORIES,
   CATEGORY_LABELS,
   sameName,
@@ -12,6 +14,7 @@ import {
   type Ingredient,
   type IngredientCategory,
   type IngredientInput,
+  type StorageArea,
 } from '@/lib/ingredients';
 import { parseAmount } from '@/lib/parse';
 import { useAuth } from './AuthProvider';
@@ -28,9 +31,10 @@ type Draft = {
   packUnit: Unit;
   yieldPct: string;
   par: string;
+  area: StorageArea | '';
 };
 
-const EMPTY: Draft = { name: '', category: 'produce', price: '', packSize: '', packUnit: 'lb', yieldPct: '100', par: '' };
+const EMPTY: Draft = { name: '', category: 'produce', price: '', packSize: '', packUnit: 'lb', yieldPct: '100', par: '', area: '' };
 
 function toDraft(i: Ingredient): Draft {
   return {
@@ -42,6 +46,7 @@ function toDraft(i: Ingredient): Draft {
     packUnit: i.pack_unit,
     yieldPct: String(Math.round(i.yield_pct * 1000) / 10),
     par: i.par == null ? '' : String(i.par),
+    area: i.area ?? '',
   };
 }
 
@@ -61,6 +66,7 @@ function fromDraft(d: Draft): IngredientInput | string {
     pack_unit: d.packUnit,
     yield_pct: (yieldPct ?? 100) / 100,
     par,
+    area: d.area || null,
   };
 }
 
@@ -126,7 +132,7 @@ export default function IngredientsView() {
 
       <section aria-label={editing ? 'Edit ingredient' : 'Add an ingredient'} className="flex flex-col gap-4 rounded-xl border border-line bg-panel p-5">
         <h2 className="font-serif text-2xl text-cream">{editing ? `Edit ${draft.name || 'ingredient'}` : 'Add an ingredient'}</h2>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8 lg:items-end">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-9 lg:items-end">
           <div className="col-span-2 sm:col-span-2 lg:col-span-2">
             <Field label="Ingredient">
               <input className={inputClass} placeholder="e.g. Atlantic salmon, whole" value={draft.name} onChange={(e) => set({ name: e.target.value })} data-testid="new-name" />
@@ -157,6 +163,16 @@ export default function IngredientsView() {
           </Field>
           <Field label="Par (packs)">
             <input className={inputClass} inputMode="decimal" placeholder="Optional" value={draft.par} onChange={(e) => set({ par: e.target.value })} data-testid="new-par" />
+          </Field>
+          <Field label="Stored in">
+            <select className={inputClass} value={draft.area} onChange={(e) => set({ area: e.target.value as StorageArea | '' })} data-testid="new-area">
+              <option value="">Not set</option>
+              {AREAS.map((a) => (
+                <option key={a} value={a}>
+                  {AREA_LABELS[a]}
+                </option>
+              ))}
+            </select>
           </Field>
         </div>
         {problem && <ErrorText testId="new-error">{problem}</ErrorText>}
@@ -208,6 +224,7 @@ export default function IngredientsView() {
                       {formatMoney(i.price)} for {i.pack_size} {UNIT_LABELS[i.pack_unit]}
                       {i.yield_pct < 1 ? ` · ${formatPct(i.yield_pct)} yield` : ''}
                       {i.par != null ? ` · par ${i.par}` : ''}
+                      {i.area ? ` · ${AREA_LABELS[i.area]}` : ''}
                     </span>
                   </div>
                   <div className="flex items-center gap-3">

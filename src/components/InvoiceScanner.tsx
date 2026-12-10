@@ -19,11 +19,14 @@ import {
   type LineCategory,
   type SaveSummary,
 } from '@/lib/invoice';
+import { recordDeliveries } from '@/lib/inventory-db';
 import { parseAmount } from '@/lib/parse';
 import { applyUpdates, priceRiseReport, type PriceAlertReport } from '@/lib/price-alerts';
 import { SAMPLE_BEFORE, SAMPLE_DISHES, sampleRead } from '@/lib/sample-invoice';
+import { getSupabase } from '@/lib/supabase';
 import { useAuth } from './AuthProvider';
 import { useKitchen } from './KitchenProvider';
+import { useVenue } from './VenueProvider';
 import { ErrorText, UnitSelect, inputClass } from './ui';
 
 type Step =
@@ -31,7 +34,15 @@ type Step =
   | { kind: 'pick'; error?: string }
   | { kind: 'reading' }
   | { kind: 'review'; vendor: string; invoiceDate: string; sample: boolean; error?: string }
-  | { kind: 'done'; summary: SaveSummary; report: PriceAlertReport; sample: boolean };
+  | {
+      kind: 'done';
+      summary: SaveSummary;
+      report: PriceAlertReport;
+      sample: boolean;
+      /** Lines logged as deliveries, so the next inventory count's Received fills itself. */
+      delivered: number;
+      deliveryError: string | null;
+    };
 
 const field = inputClass.replace('w-full ', '') + ' w-full min-w-0 py-1.5 text-sm';
 
@@ -133,6 +144,7 @@ function MatchText({ line, list, onMatch }: { line: InvoiceLine; list: Ingredien
 export default function InvoiceScanner() {
   const { session, enabled, openSignIn } = useAuth();
   const { ingredients, dishes, saveIngredient } = useKitchen();
+  const venueId = useVenue().venue?.id ?? null;
   const [step, setStep] = useState<Step>({ kind: 'closed' });
   const [lines, setLines] = useState<InvoiceLine[]>([]);
   const [lineErrors, setLineErrors] = useState<Record<string, string>>({});
@@ -207,6 +219,8 @@ export default function InvoiceScanner() {
 
     setSaving(true);
     const saved: Ingredient[] = [];
+    // What came in, per saved ingredient, in its packs (catch weight: pounds, since its pack is 1 lb).
+    const received: { ingredientId: string; packs: number }[] = [];
     const summary: SaveSummary = { added: 0, updated: 0, failed: 0 };
     const failed: Record<string, string> = {};
     for (const [n, l] of ticked.entries()) {
@@ -219,7 +233,9 @@ export default function InvoiceScanner() {
         continue;
       }
       try {
-        saved.push(await saveIngredient(input));
+        const ing = await saveIngredient(input);
+        saved.push(ing);
+        if (l.quantity !== null && l.quantity > 0) received.push({ ingredientId: ing.id, packs: l.quantity });
         summary[match ? 'updated' : 'added']++;
       } catch (e) {
         summary.failed++;
@@ -232,13 +248,24 @@ export default function InvoiceScanner() {
     if (!step.sample) {
       track('invoice_saved', { ...summary, rises: report.rises.length, dishes_over: report.dishes.filter((d) => d.nowOver).length });
     }
+    let delivered = 0;
+    let deliveryError: string | null = null;
+    const db = getSupabase();
+    if (!step.sample && received.length && db && venueId) {
+      try {
+        delivered = await recordDeliveries(db, venueId, received, step.vendor);
+        track('deliveries_logged', { lines: delivered });
+      } catch {
+        deliveryError = "The prices are saved, but what came in couldn't be logged for your next count. Enter it as Received when you count.";
+      }
+    }
     if (summary.failed) {
       // Keep the lines that didn't save on screen, with why, so they can be fixed and saved again.
       setLines((ls) => ls.filter((l) => failed[l.id]));
       setLineErrors(failed);
       return setStep({ ...step, error: summaryText(summary) });
     }
-    setStep({ kind: 'done', summary, report, sample: step.sample });
+    setStep({ kind: 'done', summary, report, sample: step.sample, delivered, deliveryError });
   }
 
   const close = () => {
@@ -421,6 +448,12 @@ export default function InvoiceScanner() {
               No price went up enough to move a dish.
             </p>
           )}
+          {step.delivered > 0 && (
+            <p className="text-sm text-muted" data-testid="invoice-delivered">
+              Logged what came in ({step.delivered} item{step.delivered === 1 ? '' : 's'}), so your next inventory count fills in Received.
+            </p>
+          )}
+          {step.deliveryError && <ErrorText testId="invoice-delivery-error">{step.deliveryError}</ErrorText>}
           {step.summary.added > 0 && (
             <p className="text-sm text-muted">New ingredients start at 100% yield. Set each one&apos;s trim and cooking yield below so its cost is real.</p>
           )}

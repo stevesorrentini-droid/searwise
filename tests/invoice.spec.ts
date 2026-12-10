@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { mockTable, openApp, signInAs } from './helpers';
+import { mockTable, openApp, signInAs, TEST_VENUE } from './helpers';
 
 /**
  * Scan an invoice, tested without calling the AI: /api/invoices/read is answered by a mock that
@@ -50,6 +50,7 @@ async function setup(page: Page, reply: { status?: number; json: unknown } = { j
   await signInAs(page, 'chef@example.com');
   const ingredientsSent = await mockTable(page, 'food_ingredients', [{ ...CHICKEN_ROW }, { ...ROMAINE_ROW }]);
   await mockTable(page, 'food_dishes', [structuredClone(caesarRow)]);
+  const deliveriesSent = await mockTable(page, 'food_deliveries', []);
   await page.route('**/api/invoices/read', (route) => {
     const req = route.request();
     uploads.push({ contentType: req.headers()['content-type'] ?? '', auth: req.headers()['authorization'] ?? '', body: req.postDataBuffer() });
@@ -59,14 +60,14 @@ async function setup(page: Page, reply: { status?: number; json: unknown } = { j
   await page.getByRole('tab', { name: 'Ingredients' }).click();
   await expect(page.getByTestId('ingredient-row')).toHaveCount(2);
   await page.getByTestId('invoice-open').click();
-  return { uploads, ingredientsSent };
+  return { uploads, ingredientsSent, deliveriesSent };
 }
 
 const line = (page: Page, name: string) => page.getByTestId('invoice-line').filter({ has: page.locator(`input[value="${name}"]`) });
 
 test.describe('Scan an invoice', () => {
   test('new prices and new ingredients are checked line by line, then saved, with what they move', async ({ page }) => {
-    const { uploads, ingredientsSent } = await setup(page);
+    const { uploads, ingredientsSent, deliveriesSent } = await setup(page);
     await page.getByTestId('invoice-file').setInputFiles(PDF);
 
     await expect(page.getByTestId('invoice-review')).toHaveText('US Foods · 12/08/2026 · 5 lines');
@@ -117,6 +118,11 @@ test.describe('Scan an invoice', () => {
     // After: $1.54 + $2.35 = $3.89, 24.3%.
     await expect(page.getByTestId('invoice-dish')).toHaveText(['Chicken Caesar: 16.1% → 24.3%']);
     await expect(page.getByTestId('ingredient-row')).toHaveCount(4);
+    // What came in is logged for the next inventory count: 2 cases of chicken, 1 of everything else.
+    await expect(page.getByTestId('invoice-delivered')).toHaveText('Logged what came in (4 items), so your next inventory count fills in Received.');
+    const logged = deliveriesSent[0].body as { ingredient_id: string; packs: number; vendor: string }[];
+    expect(logged.map((d) => d.packs)).toEqual([2, 1, 1, 1]);
+    expect(logged[0]).toMatchObject({ ingredient_id: CHICKEN_ROW.id, vendor: 'US Foods', venue_id: TEST_VENUE.id });
   });
 
   test('a photo is shrunk to a JPEG in the browser before upload', async ({ page }) => {
