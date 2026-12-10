@@ -154,6 +154,48 @@ test.describe('Bring in an old inventory', () => {
   });
 });
 
+test.describe('Finding the upload', () => {
+  test('from the Ingredients tab, the upload card opens Inventory with the upload ready', async ({ page }) => {
+    await setup(page);
+    await page.getByRole('tab', { name: 'Ingredients' }).click();
+    await expect(page.getByTestId('upload-card')).toContainText('Last month');
+    await page.getByTestId('upload-card-open').click();
+    await expect(page.getByRole('tab', { name: 'Inventory' })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('import-panel')).toBeVisible();
+    await expect(page.getByTestId('import-drop')).toContainText('Choose a file, or drop it here');
+  });
+
+  test('a kitchen with nothing on its price list is pointed at the upload first', async ({ page }) => {
+    await setup(page, { items: [] });
+    await expect(page.getByTestId('count-start')).toBeDisabled();
+    await expect(page.getByTestId('import-open')).toHaveText('Upload inventory');
+    await expect(page.getByTestId('import-open')).toHaveClass(/bg-copper/);
+  });
+
+  test('signed out, the card asks to sign in first', async ({ page }) => {
+    await openApp(page);
+    await page.getByRole('tab', { name: 'Ingredients' }).click();
+    await expect(page.getByTestId('upload-card-open')).toHaveText('Sign in to upload');
+  });
+
+  test('a workbook with a tab per month: pick the tab, and the date follows it', async ({ page }) => {
+    await setup(page);
+    await page.getByTestId('import-open').click();
+    await page.getByTestId('import-file').setInputFiles(fixture('kitchen-monthly.xlsx'));
+    await expect(page.getByTestId('import-sheet')).toHaveValue('0');
+    await expect(page.getByTestId('import-sheet').locator('option')).toHaveText([
+      'KITCHEN INV OCT 25 (3 items)',
+      'KITCHEN INV NOV 25 (3 items)',
+      'ORDER NOTES (2 items)',
+    ]);
+    await expect(page.getByTestId('import-date')).toHaveValue('2025-10-31');
+    await expect(line(page, 'Lemons').getByTestId('import-line-note')).toHaveText('ACTUAL TOTAL (CT) is blank, so the count is from EOM TOTAL.');
+    await page.getByTestId('import-sheet').selectOption('1');
+    await expect(page.getByTestId('import-date')).toHaveValue('2025-11-30');
+    await expect(line(page, 'Jasmine rice').getByTestId('import-line-qty')).toHaveValue('4');
+  });
+});
+
 test.describe('Download a count', () => {
   test('Excel and PDF files, named for the venue and day', async ({ page }) => {
     await setup(page, { counts: [structuredClone(LAST_COUNT)] });

@@ -19,6 +19,7 @@ import {
 import { parseAmount } from '@/lib/parse';
 import { useAuth } from './AuthProvider';
 import InvoiceScanner from './InvoiceScanner';
+import UploadInventoryCard from './UploadInventoryCard';
 import { useKitchen } from './KitchenProvider';
 import { ErrorText, Field, UnitSelect, inputClass } from './ui';
 
@@ -129,6 +130,7 @@ export default function IngredientsView() {
       )}
 
       <InvoiceScanner />
+      <UploadInventoryCard />
 
       <section aria-label={editing ? 'Edit ingredient' : 'Add an ingredient'} className="flex flex-col gap-4 rounded-xl border border-line bg-panel p-5">
         <h2 className="font-serif text-2xl text-cream">{editing ? `Edit ${draft.name || 'ingredient'}` : 'Add an ingredient'}</h2>

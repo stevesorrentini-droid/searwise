@@ -23,10 +23,12 @@ import {
   type SaleLine,
 } from '@/lib/inventory';
 import { deleteCount, insertCount, listCounts, listDeliveries, type Delivery } from '@/lib/inventory-db';
+import { onOpenInventoryImport } from '@/lib/nav';
 import { getSupabase } from '@/lib/supabase';
 import { useAuth } from './AuthProvider';
 import CountExport from './CountExport';
 import InventoryImport from './InventoryImport';
+import { UploadIcon } from './UploadInventoryCard';
 import { useKitchen } from './KitchenProvider';
 import { useVenue } from './VenueProvider';
 import { DecimalInput, ErrorText, Field, Stat, inputClass } from './ui';
@@ -187,6 +189,9 @@ export default function InventoryView() {
   const signedIn = Boolean(session);
   const [reloads, setReloads] = useState(0);
 
+  // "Upload inventory" pressed on another tab.
+  useEffect(() => onOpenInventoryImport(() => setView((v) => (v.kind === 'counting' ? v : { kind: 'importing' }))), []);
+
   // Signed in with a venue open: load its counts and recent deliveries (again after "Try again").
   useEffect(() => {
     const db = getSupabase();
@@ -215,12 +220,13 @@ export default function InventoryView() {
       <section className="flex flex-col gap-3 rounded-xl border border-line bg-panel p-5" data-testid="inventory-signed-out">
         <h2 className="font-serif text-2xl text-cream">Inventory</h2>
         <p className="text-sm text-muted">
-          Count your walk-in, freezer and dry storage on your phone, see what it&apos;s worth, get an order list from your pars, and see
-          what went missing between counts. Counts are kept with your venue, so sign in first.
+          Count your walk-in, freezer and dry storage on your phone, or upload last month&apos;s count from Excel, Google Sheets or a PDF.
+          See what it&apos;s worth, get an order list from your pars, and see what went missing between counts. Counts are kept with your
+          venue, so sign in first.
         </p>
         {enabled && (
           <button type="button" onClick={() => openSignIn('inventory')} className="min-h-11 self-start rounded-md bg-copper px-4 text-sm font-medium text-ink">
-            Sign in to count
+            Sign in to count or upload
           </button>
         )}
       </section>
@@ -415,12 +421,15 @@ export default function InventoryView() {
               : `${ingredients.length} ingredient${ingredients.length === 1 ? '' : 's'} to count, grouped by where they're kept.`}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <button
             type="button"
             onClick={start}
             disabled={ingredients.length === 0}
-            className="min-h-11 rounded-md bg-copper px-4 text-sm font-medium text-ink disabled:opacity-50"
+            className={
+              'min-h-11 rounded-md px-4 text-sm font-medium disabled:opacity-50 ' +
+              (ingredients.length === 0 ? 'border border-line text-muted' : 'bg-copper text-ink')
+            }
             data-testid="count-start"
           >
             Start a count
@@ -428,11 +437,16 @@ export default function InventoryView() {
           <button
             type="button"
             onClick={() => setView({ kind: 'importing' })}
-            className="min-h-11 rounded-md border border-line px-4 text-sm text-cream hover:border-copper"
+            className={
+              'flex min-h-11 items-center justify-center gap-2 rounded-md px-4 text-sm font-medium ' +
+              (ingredients.length === 0 ? 'bg-copper text-ink' : 'border border-copper/60 text-cream hover:bg-copper/10')
+            }
             data-testid="import-open"
           >
-            Bring in an old inventory
+            <UploadIcon />
+            Upload inventory
           </button>
+          <p className="text-center text-xs text-muted sm:col-span-2 sm:text-right">Upload from Excel, CSV, Google Sheets, a PDF or a photo</p>
         </div>
       </section>
       {view.kind === 'home' && view.message && (

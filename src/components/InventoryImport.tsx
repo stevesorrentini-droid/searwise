@@ -7,7 +7,7 @@ import { AREA_LABELS, AREAS, CATEGORIES, CATEGORY_LABELS, type IngredientCategor
 import type { FoodCount } from '@/lib/inventory';
 import { insertCount } from '@/lib/inventory-db';
 import {
-  bestSheet,
+  sheetChoices,
   cleanAiRead,
   countLinesFor,
   importNote,
@@ -19,6 +19,7 @@ import {
   similarMatch,
   type ImportLine,
   type ImportRead,
+  type SheetChoice,
 } from '@/lib/inventory-import';
 import { parseAmount } from '@/lib/parse';
 import { getSupabase } from '@/lib/supabase';
@@ -28,11 +29,12 @@ import { prepareFile } from './InvoiceScanner';
 import { useKitchen } from './KitchenProvider';
 import { useVenue } from './VenueProvider';
 import { ErrorText, UnitSelect, inputClass } from './ui';
+import { UploadIcon } from './UploadInventoryCard';
 
 type Step =
   | { kind: 'pick'; error?: string }
   | { kind: 'reading'; what: string }
-  | { kind: 'review'; source: string; date: string; via: 'sheet' | 'ai'; error?: string };
+  | { kind: 'review'; source: string; date: string; via: 'sheet' | 'ai'; sheet?: number; error?: string };
 
 const field = inputClass.replace('w-full ', '') + ' w-full min-w-0 py-1.5 text-sm';
 
@@ -117,6 +119,8 @@ export default function InventoryImport({ onSaved, onClose }: { onSaved: (count:
   const [problems, setProblems] = useState<Record<string, string>>({});
   const [link, setLink] = useState('');
   const [saving, setSaving] = useState(false);
+  /** A workbook's sheets that have an inventory on them, to pick from. */
+  const [choices, setChoices] = useState<SheetChoice[]>([]);
   const fileInput = useRef<HTMLInputElement>(null);
   const auth = { Authorization: `Bearer ${session?.access_token ?? ''}` };
 
@@ -130,17 +134,18 @@ export default function InventoryImport({ onSaved, onClose }: { onSaved: (count:
     });
   };
 
-  function show(read: ImportRead, source: string, via: 'sheet' | 'ai') {
+  function show(read: ImportRead, source: string, via: 'sheet' | 'ai', sheet?: number) {
     const found = linesFromRead(read);
     if (found.length === 0) return setStep({ kind: 'pick', error: `No items found in ${source}. Check it's the inventory, with a column of item names and a column of counts.` });
     track('inventory_import_read', { via, rows: found.length });
     setLines(found);
     setProblems({});
-    setStep({ kind: 'review', source, date: read.date && read.date <= today() ? read.date : '', via });
+    setStep({ kind: 'review', source, date: read.date && read.date <= today() ? read.date : '', via, sheet });
   }
 
   /** The AI reads what Searwise can't map on its own (a PDF, a photo, an unusual sheet). */
   async function readWithAI(body: FormData, source: string) {
+    setChoices([]);
     setStep({ kind: 'reading', what: `Reading ${source}… A long inventory can take a minute or two.` });
     let res: Response;
     try {
@@ -155,14 +160,17 @@ export default function InventoryImport({ onSaved, onClose }: { onSaved: (count:
 
   /** A sheet's cells: mapped here when the columns are clear, otherwise read by the AI. */
   async function fromGrids(sheets: { name: string; rows: Grid }[], source: string) {
-    const read = bestSheet(sheets, source);
-    if (read && read.rows.length > 0) return show(read, source, 'sheet');
-    const grid = sheets.find((s) => s.rows.some((r) => r.some(Boolean)))?.rows ?? [];
+    const found = sheetChoices(sheets, source);
+    setChoices(found.choices);
+    if (found.choices.length > 0) return show(found.choices[found.pick].read, source, 'sheet', found.pick);
+    const filled = (rows: Grid) => rows.filter((r) => r.some(Boolean)).length;
+    const grid = [...sheets].sort((a, b) => filled(b.rows) - filled(a.rows))[0]?.rows ?? [];
     const csv = toCsv(grid.filter((r) => r.some(Boolean)));
     if (!csv.trim()) return setStep({ kind: 'pick', error: `${source} looks empty.` });
     if (csv.length > MAX_AI_TEXT) {
       return setStep({ kind: 'pick', error: "Couldn't find the item and count columns, and the sheet is too big to read another way. Give the columns headers like Item, Count, Unit and Price." });
     }
+    // Nothing Searwise can map on its own: the AI reads the biggest sheet.
     const body = new FormData();
     body.append('text', csv);
     body.append('name', source);
@@ -261,9 +269,9 @@ export default function InventoryImport({ onSaved, onClose }: { onSaved: (count:
   const plan = step.kind === 'review' ? planImport(lines, ingredients) : null;
 
   return (
-    <section aria-label="Bring in an inventory" className="flex flex-col gap-4 rounded-xl border border-copper/40 bg-panel p-5" data-testid="import-panel">
+    <section aria-label="Upload an inventory" className="flex flex-col gap-4 rounded-xl border border-copper/40 bg-panel p-5" data-testid="import-panel">
       <div className="flex items-start justify-between gap-3">
-        <h2 className="font-serif text-2xl text-cream">Bring in an inventory</h2>
+        <h2 className="font-serif text-2xl text-cream">Upload an inventory</h2>
         <button type="button" onClick={onClose} disabled={saving} className="min-h-11 px-2 text-sm text-muted underline" data-testid="import-close">
           Close
         </button>
@@ -275,11 +283,24 @@ export default function InventoryImport({ onSaved, onClose }: { onSaved: (count:
             Your last count from Excel, a CSV, a PDF or a photo of the sheet. Searwise finds the items, counts and prices, and you check every line before
             anything is saved.
           </p>
+          <label
+            className="flex min-h-24 cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-copper/60 bg-copper/5 p-4 text-center hover:bg-copper/10"
+            data-testid="import-drop"
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              const f = e.dataTransfer.files?.[0];
+              if (f) void readFile(f);
+            }}
+          >
+            <UploadIcon className="size-7 text-copper" />
+            <span className="text-sm font-medium text-cream">Choose a file, or drop it here</span>
+            <span className="text-xs text-muted">Excel (.xlsx), CSV, PDF or a photo</span>
           <input
             ref={fileInput}
             type="file"
+            className="sr-only"
             accept=".xlsx,.xlsm,.xls,.csv,.tsv,.txt,.pdf,image/jpeg,image/png,image/webp,application/pdf,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            className="text-sm text-muted file:mr-3 file:min-h-11 file:rounded-md file:border-0 file:bg-copper file:px-4 file:text-ink"
             onChange={(e) => {
               const f = e.target.files?.[0];
               e.target.value = '';
@@ -287,6 +308,7 @@ export default function InventoryImport({ onSaved, onClose }: { onSaved: (count:
             }}
             data-testid="import-file"
           />
+          </label>
           <div className="flex flex-col gap-2">
             <label className="text-sm text-muted" htmlFor="import-link">
               Or paste a Google Sheets link (shared as &ldquo;Anyone with the link&rdquo;)
@@ -323,6 +345,26 @@ export default function InventoryImport({ onSaved, onClose }: { onSaved: (count:
             {step.source} · {lines.length} line{lines.length === 1 ? '' : 's'} · {plan.matched} on your price list · {plan.newItems} new
             {step.via === 'ai' ? ' · read by AI, so check the numbers' : ''}
           </p>
+          {choices.length > 1 && step.sheet !== undefined && (
+            <label className="flex flex-col gap-1.5 text-sm sm:max-w-md">
+              <span className="text-muted">This file has {choices.length} sheets with items. Which one is the count?</span>
+              <select
+                className={inputClass}
+                value={step.sheet}
+                onChange={(e) => {
+                  const i = Number(e.target.value);
+                  show(choices[i].read, step.source, 'sheet', i);
+                }}
+                data-testid="import-sheet"
+              >
+                {choices.map((c, i) => (
+                  <option key={c.name} value={i}>
+                    {c.name} ({c.read.rows.length} items)
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <label className="flex flex-col gap-1.5 text-sm">
               <span className="text-muted">Inventory taken on</span>
