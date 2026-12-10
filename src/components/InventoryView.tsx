@@ -1,0 +1,435 @@
+'use client';
+
+import { useEffect, useMemo, useState } from 'react';
+import { track } from '@/lib/analytics';
+import { formatMoney, formatPct, UNIT_LABELS } from '@/lib/costing';
+import { isSub } from '@/lib/dishes';
+import {
+  byArea,
+  countValue,
+  expectedUsage,
+  formatAmount,
+  lineFor,
+  lineValue,
+  onHand,
+  orderList,
+  previousCount,
+  receivedSince,
+  summarizeVariance,
+  usageBetween,
+  variance,
+  type CountLine,
+  type FoodCount,
+  type SaleLine,
+} from '@/lib/inventory';
+import { deleteCount, insertCount, listCounts, listDeliveries, type Delivery } from '@/lib/inventory-db';
+import { getSupabase } from '@/lib/supabase';
+import { useAuth } from './AuthProvider';
+import { useKitchen } from './KitchenProvider';
+import { useVenue } from './VenueProvider';
+import { DecimalInput, ErrorText, Field, Stat, inputClass } from './ui';
+
+type Data = { venueId: string; counts: FoodCount[]; deliveries: Delivery[]; error?: string };
+
+type View =
+  | { kind: 'home'; openId?: string }
+  | { kind: 'counting'; lines: CountLine[]; sales: SaleLine[]; note: string; date: string; hasPrevious: boolean; error?: string };
+
+const small = inputClass.replace('w-full ', '') + ' w-full min-w-0 py-1.5';
+
+/** Today as YYYY-MM-DD in the browser's own time zone (what a cook means by "today"). */
+function today(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+const dateText = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+
+/** One count's results: value, what to order, and (from the second count on) usage and variance. */
+function CountReport({ count, counts, onDelete }: { count: FoodCount; counts: FoodCount[]; onDelete: () => Promise<void> }) {
+  const { ingredients, dishes } = useKitchen();
+  const [confirming, setConfirming] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+  const value = countValue(count.lines);
+  const parById = new Map(ingredients.map((i) => [i.id, i.par]));
+  const order = orderList(count.lines, parById);
+  const previous = previousCount(counts, count);
+  const usage = previous ? usageBetween(previous, count) : [];
+  const withSales = count.sales.some((s) => s.sold > 0);
+  const expected = expectedUsage(count.sales, dishes, ingredients);
+  const gaps = variance(usage, expected).filter((v) => v.used !== 0 || v.expected !== 0);
+  const summary = summarizeVariance(usage, expected);
+
+  return (
+    <section aria-label={`Count of ${dateText(count.countedAt)}`} className="flex flex-col gap-5 rounded-xl border border-line bg-panel p-5" data-testid="count-report">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="font-serif text-2xl text-cream" data-testid="report-date">
+          Count of {dateText(count.countedAt)}
+        </h2>
+        {count.note && <p className="text-sm text-muted">{count.note}</p>}
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        <Stat label="On hand" value={formatMoney(value.total)} testId="report-value" />
+        <Stat label="To order" value={order.length ? formatMoney(order.reduce((s, o) => s + o.cost, 0)) : '—'} testId="report-order-total" />
+        {previous && withSales && <Stat label="Unexplained use" value={formatMoney(summary.gapValue)} testId="report-gap" />}
+      </div>
+      {value.byCategory.length > 1 && (
+        <p className="text-sm text-muted" data-testid="report-categories">
+          {value.byCategory.map((c) => `${c.label} ${formatMoney(c.value)}`).join(' · ')}
+        </p>
+      )}
+
+      <div>
+        <h3 className="text-xs uppercase tracking-wider text-copper">Order list</h3>
+        {order.length === 0 ? (
+          <p className="mt-2 text-sm text-muted" data-testid="order-empty">
+            Nothing is below par. Set a par on the Ingredients tab for anything you want on this list.
+          </p>
+        ) : (
+          <ul className="mt-2 flex flex-col gap-1 text-sm">
+            {order.map((o) => (
+              <li key={o.ingredientId} className="text-cream" data-testid="order-line">
+                {o.name}: order {o.order} × {o.packSize} {UNIT_LABELS[o.packUnit]} (have {formatAmount(o.onHand, o.packSize, o.packUnit)}, par {o.par}) · {formatMoney(o.cost)}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      {previous ? (
+        <div>
+          <h3 className="text-xs uppercase tracking-wider text-copper">Since {dateText(previous.countedAt)}</h3>
+          {withSales ? (
+            <p className="mt-2 text-sm text-muted" data-testid="variance-summary">
+              Used {formatMoney(summary.usedValue)}. The plates sold explain {formatMoney(summary.expectedValue)}, so{' '}
+              <span className={summary.gapValue > 0 ? 'text-bad' : 'text-good'}>{formatMoney(Math.abs(summary.gapValue))}</span>{' '}
+              {summary.gapValue > 0 ? 'went out that sales don’t explain' : 'less was used than sales explain'}.
+            </p>
+          ) : (
+            <p className="mt-2 text-sm text-muted" data-testid="variance-no-sales">
+              What was used is below. Add plates sold on your next count to see how much of it sales explain.
+            </p>
+          )}
+          <ul className="mt-2 flex flex-col gap-1 text-sm">
+            {gaps.map((v) => (
+              <li key={v.ingredientId} className="text-cream" data-testid="variance-line">
+                {v.name}: used {formatAmount(v.used, v.packSize, v.packUnit)}
+                {withSales && (
+                  <>
+                    , sales explain {formatAmount(v.expected, v.packSize, v.packUnit)}
+                    {Math.abs(v.gap) * v.packSize >= 0.01 && (
+                      <span className={v.gap > 0 ? 'text-bad' : 'text-good'}>
+                        {' '}
+                        ({v.gap > 0 ? '+' : '−'}
+                        {formatAmount(Math.abs(v.gap), v.packSize, v.packUnit)}, {formatMoney(Math.abs(v.gapValue))}
+                        {v.gapPct !== null ? `, ${formatPct(Math.abs(v.gapPct))}` : ''})
+                      </span>
+                    )}
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <p className="text-sm text-muted" data-testid="report-first">
+          Your first count. From the next one on, this shows what was used in between, and how much of it the plates sold explain.
+        </p>
+      )}
+
+      <div>
+        {confirming ? (
+          <span className="flex flex-wrap items-center gap-3 text-sm">
+            <span className="text-cream">Delete this count? It can&apos;t be undone.</span>
+            <button
+              type="button"
+              className="min-h-11 text-bad underline"
+              onClick={() => onDelete().catch((e) => setDeleteError(e instanceof Error ? e.message : "Couldn't delete. Try again."))}
+              data-testid="report-delete-confirm"
+            >
+              Delete
+            </button>
+            <button type="button" className="min-h-11 text-muted underline" onClick={() => setConfirming(false)}>
+              Keep it
+            </button>
+          </span>
+        ) : (
+          <button type="button" className="min-h-11 text-sm text-muted underline" onClick={() => setConfirming(true)} data-testid="report-delete">
+            Delete count
+          </button>
+        )}
+        {deleteError && <ErrorText>{deleteError}</ErrorText>}
+      </div>
+    </section>
+  );
+}
+
+/**
+ * Inventory: count the kitchen area by area, see what's on hand and what to order, and from the
+ * second count on, what was used and how much of it the plates sold explain. Signed in only.
+ */
+export default function InventoryView() {
+  const { session, enabled, openSignIn } = useAuth();
+  const { venue } = useVenue();
+  const { ingredients, dishes, status: kitchenStatus } = useKitchen();
+  const venueId = venue?.id ?? null;
+  const [data, setData] = useState<Data | null>(null);
+  const [view, setView] = useState<View>({ kind: 'home' });
+  const [saving, setSaving] = useState(false);
+
+  const signedIn = Boolean(session);
+  const [reloads, setReloads] = useState(0);
+
+  // Signed in with a venue open: load its counts and recent deliveries (again after "Try again").
+  useEffect(() => {
+    const db = getSupabase();
+    if (!db || !signedIn || !venueId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const [counts, deliveries] = await Promise.all([listCounts(db, venueId), listDeliveries(db, venueId)]);
+        if (!cancelled) setData({ venueId, counts, deliveries });
+      } catch (e) {
+        if (!cancelled) setData({ venueId, counts: [], deliveries: [], error: e instanceof Error ? e.message : 'Try again.' });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [signedIn, venueId, reloads]);
+
+  // Data for another venue (or a signed-out session) is never shown.
+  const ready = session && venueId && data?.venueId === venueId ? data : null;
+  const counts = useMemo(() => ready?.counts ?? [], [ready]);
+  const openCount = view.kind === 'home' ? (counts.find((c) => c.id === view.openId) ?? counts[0] ?? null) : null;
+
+  if (!session) {
+    return (
+      <section className="flex flex-col gap-3 rounded-xl border border-line bg-panel p-5" data-testid="inventory-signed-out">
+        <h2 className="font-serif text-2xl text-cream">Inventory</h2>
+        <p className="text-sm text-muted">
+          Count your walk-in, freezer and dry storage on your phone, see what it&apos;s worth, get an order list from your pars, and see
+          what went missing between counts. Counts are kept with your venue, so sign in first.
+        </p>
+        {enabled && (
+          <button type="button" onClick={() => openSignIn('inventory')} className="min-h-11 self-start rounded-md bg-copper px-4 text-sm font-medium text-ink">
+            Sign in to count
+          </button>
+        )}
+      </section>
+    );
+  }
+  if (!ready || kitchenStatus === 'loading') {
+    return (
+      <p className="text-sm text-muted" role="status" data-testid="inventory-loading">
+        Loading your counts…
+      </p>
+    );
+  }
+  if (ready.error) {
+    return (
+      <div className="flex flex-col gap-2" data-testid="inventory-error">
+        <ErrorText>Couldn&apos;t load your counts: {ready.error}</ErrorText>
+        <button type="button" className="min-h-11 self-start text-sm text-copper underline" onClick={() => setReloads((n) => n + 1)}>
+          Try again
+        </button>
+      </div>
+    );
+  }
+
+  function start() {
+    const latest = counts[0] ?? null;
+    const received = receivedSince(ready!.deliveries, latest?.savedAt ?? latest?.countedAt ?? null);
+    setView({
+      kind: 'counting',
+      lines: ingredients.map((i) => lineFor(i, received.get(i.id) ?? 0)),
+      sales: latest ? dishes.filter((d) => !isSub(d)).map((d) => ({ dishId: d.id, name: d.name, sold: 0 })) : [],
+      note: '',
+      date: today(),
+      hasPrevious: Boolean(latest),
+    });
+  }
+
+  async function save() {
+    if (view.kind !== 'counting' || !venueId) return;
+    const db = getSupabase();
+    if (!db) return;
+    // Today's count is stamped now; a count for an earlier day, at noon that day.
+    const countedAt = view.date === today() ? new Date().toISOString() : new Date(`${view.date}T12:00:00`).toISOString();
+    if (Number.isNaN(Date.parse(countedAt)) || Date.parse(countedAt) > Date.now() + 60_000) {
+      return setView({ ...view, error: 'Pick the day you counted (not a future day).' });
+    }
+    setSaving(true);
+    try {
+      const sales = view.sales.filter((s) => s.sold > 0);
+      const saved = await insertCount(db, venueId, { countedAt, note: view.note.trim(), lines: view.lines, sales });
+      track('inventory_count_saved', { lines: view.lines.length, with_sales: sales.length > 0 });
+      setData((d) => (d ? { ...d, counts: [saved, ...d.counts].sort((a, b) => Date.parse(b.countedAt) - Date.parse(a.countedAt)) } : d));
+      setView({ kind: 'home', openId: saved.id });
+    } catch (e) {
+      setView({ ...view, error: e instanceof Error ? e.message : "Couldn't save the count. Try again." });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function remove(id: string) {
+    const db = getSupabase();
+    if (!db) return;
+    await deleteCount(db, id);
+    setData((d) => (d ? { ...d, counts: d.counts.filter((c) => c.id !== id) } : d));
+    setView({ kind: 'home' });
+  }
+
+  if (view.kind === 'counting') {
+    const setLine = (id: string, patch: Partial<CountLine>) =>
+      setView({ ...view, lines: view.lines.map((l) => (l.ingredientId === id ? { ...l, ...patch } : l)) });
+    const total = view.lines.reduce((s, l) => s + lineValue(l), 0);
+    return (
+      <section aria-label="Count" className="flex flex-col gap-5" data-testid="count-sheet">
+        <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 border-b border-line bg-ink/95 py-3">
+          <h2 className="font-serif text-2xl text-cream">New count</h2>
+          <span className="text-lg tabular-nums text-cream">
+            On hand <span data-testid="count-total">{formatMoney(total)}</span>
+          </span>
+        </div>
+        <p className="text-sm text-muted">
+          For each item, count the full cases or packs, then how much is left in the open one. {view.hasPrevious && 'Received is what came in since your last count, from scanned invoices; fix it if anything came in another way.'}
+        </p>
+
+        {byArea(view.lines).map((group) => (
+          <div key={group.label} className="flex flex-col gap-2">
+            <h3 className="text-xs uppercase tracking-wider text-copper" data-testid="count-area">
+              {group.label}
+            </h3>
+            <ul className="flex flex-col gap-2">
+              {group.lines.map((l) => (
+                <li key={l.ingredientId} className="grid grid-cols-2 items-end gap-2 rounded-lg border border-line bg-panel p-3 sm:grid-cols-12" data-testid="count-line">
+                  <div className="col-span-2 sm:col-span-4">
+                    <div className="font-medium text-cream" data-testid="count-name">
+                      {l.name}
+                    </div>
+                    <div className="text-xs text-muted">
+                      {l.packSize} {UNIT_LABELS[l.packUnit]} pack · {formatMoney(l.price)}
+                    </div>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <Field label="Full packs">
+                      <DecimalInput className={small} value={l.full} onValue={(full) => setLine(l.ingredientId, { full })} label={`Full packs of ${l.name}`} testId="count-full" />
+                    </Field>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <Field label={`Open (${UNIT_LABELS[l.packUnit]})`}>
+                      <DecimalInput className={small} value={l.loose} onValue={(loose) => setLine(l.ingredientId, { loose })} label={`Open pack of ${l.name}, in ${UNIT_LABELS[l.packUnit]}`} testId="count-loose" />
+                    </Field>
+                  </div>
+                  {view.hasPrevious ? (
+                    <div className="sm:col-span-2">
+                      <Field label="Received (packs)">
+                        <DecimalInput className={small} value={l.received} onValue={(received) => setLine(l.ingredientId, { received })} label={`Packs of ${l.name} received`} testId="count-received" />
+                      </Field>
+                    </div>
+                  ) : (
+                    <div className="hidden sm:col-span-2 sm:block" />
+                  )}
+                  <div className="col-span-2 text-right text-sm tabular-nums text-cream sm:col-span-2" data-testid="count-line-value">
+                    {formatAmount(onHand(l), l.packSize, l.packUnit)} · {formatMoney(lineValue(l))}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+
+        {view.sales.length > 0 && (
+          <div className="flex flex-col gap-2 rounded-xl border border-line bg-panel p-4">
+            <h3 className="text-xs uppercase tracking-wider text-copper">Plates sold since your last count</h3>
+            <p className="text-sm text-muted">From your POS product mix. Leave blank to see usage without the sales comparison.</p>
+            <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {view.sales.map((s) => (
+                <li key={s.dishId} className="flex items-center justify-between gap-3">
+                  <span className="text-sm text-cream">{s.name || 'Untitled dish'}</span>
+                  <DecimalInput
+                    className={small + ' w-24'}
+                    value={s.sold}
+                    onValue={(sold) => setView({ ...view, sales: view.sales.map((x) => (x.dishId === s.dishId ? { ...x, sold } : x)) })}
+                    label={`Plates of ${s.name} sold`}
+                    testId="count-sold"
+                  />
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <Field label="Counted on">
+            <input type="date" className={inputClass} value={view.date} max={today()} onChange={(e) => setView({ ...view, date: e.target.value })} data-testid="count-date" />
+          </Field>
+          <div className="sm:col-span-2">
+            <Field label="Note (optional)">
+              <input className={inputClass} value={view.note} maxLength={500} placeholder="e.g. Sunday close" onChange={(e) => setView({ ...view, note: e.target.value })} data-testid="count-note" />
+            </Field>
+          </div>
+        </div>
+        {view.error && <ErrorText testId="count-error">{view.error}</ErrorText>}
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => void save()} disabled={saving} className="min-h-11 rounded-md bg-copper px-4 text-sm font-medium text-ink disabled:opacity-60" data-testid="count-save">
+            {saving ? 'Saving…' : 'Save count'}
+          </button>
+          <button type="button" onClick={() => setView({ kind: 'home' })} disabled={saving} className="min-h-11 rounded-md border border-line px-4 text-sm text-muted">
+            Cancel
+          </button>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-6">
+      <section className="flex flex-col gap-3 rounded-xl border border-copper/40 bg-copper/5 p-5 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 className="font-serif text-2xl text-cream">Inventory</h2>
+          <p className="text-sm text-muted">
+            {ingredients.length === 0
+              ? 'Add ingredients first (by hand or by scanning an invoice). They are what you count.'
+              : `${ingredients.length} ingredient${ingredients.length === 1 ? '' : 's'} to count, grouped by where they're kept.`}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={start}
+          disabled={ingredients.length === 0}
+          className="min-h-11 rounded-md bg-copper px-4 text-sm font-medium text-ink disabled:opacity-50"
+          data-testid="count-start"
+        >
+          Start a count
+        </button>
+      </section>
+
+      {openCount && <CountReport key={openCount.id} count={openCount} counts={counts} onDelete={() => remove(openCount.id)} />}
+
+      {counts.length > 1 && (
+        <div>
+          <h3 className="text-xs uppercase tracking-wider text-copper">Past counts</h3>
+          <ul className="mt-2 flex flex-col gap-1">
+            {counts.map((c) => (
+              <li key={c.id}>
+                <button
+                  type="button"
+                  onClick={() => setView({ kind: 'home', openId: c.id })}
+                  className={'min-h-11 w-full rounded-md px-3 text-left text-sm ' + (c.id === openCount?.id ? 'bg-raised text-cream' : 'text-muted hover:text-cream')}
+                  data-testid="count-history-item"
+                >
+                  {dateText(c.countedAt)} · {formatMoney(countValue(c.lines).total)}
+                  {c.note ? ` · ${c.note}` : ''}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}

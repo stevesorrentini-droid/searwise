@@ -1,6 +1,6 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   ALL_UNITS,
   CostingError,
@@ -182,5 +182,43 @@ export function PricePanel({
         </div>
       )}
     </section>
+  );
+}
+
+/**
+ * A number field that keeps what you type ("2." or "") while passing the parsed value up, so a
+ * half-typed decimal isn't wiped out. Blank or not a number passes 0.
+ */
+export function DecimalInput({
+  value,
+  onValue,
+  label,
+  testId,
+  className = inputClass,
+  placeholder,
+}: {
+  value: number;
+  onValue: (n: number) => void;
+  label: string;
+  testId: string;
+  className?: string;
+  placeholder?: string;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <input
+      className={className}
+      inputMode="decimal"
+      aria-label={label}
+      placeholder={placeholder}
+      value={draft ?? (value === 0 ? '' : String(value))}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        const n = parseAmount(e.target.value);
+        onValue(n !== null && n >= 0 ? n : 0);
+      }}
+      onBlur={() => setDraft(null)}
+      data-testid={testId}
+    />
   );
 }
