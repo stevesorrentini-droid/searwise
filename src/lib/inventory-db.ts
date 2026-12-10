@@ -26,6 +26,18 @@ export async function listCounts(db: SupabaseClient, venueId: string): Promise<F
   return (data ?? []).map(countFromRow);
 }
 
+/** Every venue's counts at once, newest first (your rows only), for The Pass. */
+export async function listCountsByVenue(db: SupabaseClient): Promise<Map<string, FoodCount[]>> {
+  const { data, error } = await db.from('food_counts').select(`${COUNT_COLUMNS}, venue_id`).order('counted_at', { ascending: false }).limit(300);
+  if (error) throw new Error(error.message);
+  const out = new Map<string, FoodCount[]>();
+  for (const row of (data ?? []) as Record<string, unknown>[]) {
+    const id = String(row.venue_id ?? '');
+    out.set(id, [...(out.get(id) ?? []), countFromRow(row)]);
+  }
+  return out;
+}
+
 export async function insertCount(db: SupabaseClient, venueId: string, count: Omit<FoodCount, 'id' | 'savedAt'>): Promise<FoodCount> {
   const { data, error } = await db
     .from('food_counts')

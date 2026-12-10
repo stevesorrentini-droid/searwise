@@ -128,6 +128,18 @@ function fromRow(row: Record<string, unknown>): Ingredient {
   };
 }
 
+/** Every venue's ingredients at once (your rows only), for The Pass. */
+export async function listIngredientsByVenue(db: SupabaseClient): Promise<Map<string, Ingredient[]>> {
+  const { data, error } = await db.from('food_ingredients').select(`${COLUMNS}, venue_id`);
+  if (error) throw new Error(error.message);
+  const out = new Map<string, Ingredient[]>();
+  for (const row of (data ?? []) as Record<string, unknown>[]) {
+    const id = String(row.venue_id ?? '');
+    out.set(id, [...(out.get(id) ?? []), fromRow(row)]);
+  }
+  return out;
+}
+
 export async function listIngredients(db: SupabaseClient, venueId: string): Promise<Ingredient[]> {
   const { data, error } = await db.from('food_ingredients').select(COLUMNS).eq('venue_id', venueId).order('name');
   if (error) throw new Error(error.message);

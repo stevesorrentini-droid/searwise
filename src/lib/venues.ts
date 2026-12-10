@@ -16,6 +16,8 @@ export interface Venue {
 }
 
 const OPEN_KEY = 'searwise:venue';
+/** Set once a venue is picked on The Pass in this tab, so it isn't asked again until the tab closes. */
+const PICKED_KEY = 'searwise:venue-picked';
 const COLUMNS = 'id, name, created_at';
 export const MAX_VENUE_NAME = 80;
 
@@ -40,6 +42,25 @@ export function setOpenVenueId(id: string | null): void {
     else window.localStorage.removeItem(OPEN_KEY);
   } catch {
     // Storage blocked: remembered until the page closes.
+  }
+  listeners.forEach((l) => l());
+}
+
+/** Whether a venue has been picked in this tab (on The Pass, or by arriving from Shakewise). */
+export function venuePicked(): boolean {
+  try {
+    return window.sessionStorage.getItem(PICKED_KEY) === '1';
+  } catch {
+    return true; // Storage blocked: never trap anyone on The Pass.
+  }
+}
+
+export function markVenuePicked(picked: boolean): void {
+  try {
+    if (picked) window.sessionStorage.setItem(PICKED_KEY, '1');
+    else window.sessionStorage.removeItem(PICKED_KEY);
+  } catch {
+    // Storage blocked: The Pass shows once per page load at most.
   }
   listeners.forEach((l) => l());
 }

@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { getSupabase } from '@/lib/supabase';
+import { markVenuePicked } from '@/lib/venues';
 import { track } from '@/lib/analytics';
 import {
   deleteIngredient as dbDeleteIngredient,
@@ -120,6 +121,8 @@ export function KitchenProvider({ children }: { children: ReactNode }) {
                 .filter(Boolean)
                 .join(' and ');
               setNotice(`Saved ${parts} from before you signed in to ${venue?.name ?? 'your venue'}.`);
+              // Work carried over from before signing in: keep going in that venue, not The Pass.
+              markVenuePicked(true);
               track('guest_items_moved', { ingredients: movedI, dishes: movedD });
             }
           }

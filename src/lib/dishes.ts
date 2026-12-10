@@ -213,6 +213,18 @@ export function toRow(dish: Dish, venueId: string) {
   };
 }
 
+/** Every venue's dishes and sub-recipes at once (your rows only), for The Pass. */
+export async function listDishesByVenue(db: SupabaseClient): Promise<Map<string, Dish[]>> {
+  const { data, error } = await db.from('food_dishes').select(`${COLUMNS}, venue_id`);
+  if (error) throw new Error(error.message);
+  const out = new Map<string, Dish[]>();
+  for (const row of (data ?? []) as Record<string, unknown>[]) {
+    const id = String(row.venue_id ?? '');
+    out.set(id, [...(out.get(id) ?? []), fromRow(row)]);
+  }
+  return out;
+}
+
 export async function listDishes(db: SupabaseClient, venueId: string): Promise<Dish[]> {
   const { data, error } = await db.from('food_dishes').select(COLUMNS).eq('venue_id', venueId).order('name');
   if (error) throw new Error(error.message);
