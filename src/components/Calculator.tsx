@@ -7,12 +7,14 @@ import MenuCheck from '@/components/MenuCheck';
 import PlateCalculator from '@/components/PlateCalculator';
 import YieldCalculator from '@/components/YieldCalculator';
 import { useKitchen } from '@/components/KitchenProvider';
-import { onOpenInventoryImport } from '@/lib/nav';
+import { onOpenTab } from '@/lib/nav';
+import FoodMatrix from '@/components/FoodMatrix';
 
 const TABS = [
   { id: 'plate', label: 'Plate cost' },
   { id: 'ingredients', label: 'Ingredients' },
   { id: 'menu', label: 'Menu check-up' },
+  { id: 'matrix', label: 'Food matrix' },
   { id: 'inventory', label: 'Inventory' },
   { id: 'yield', label: 'Yield test' },
 ] as const;
@@ -26,8 +28,8 @@ export default function Calculator() {
   const [hydrated, setHydrated] = useState(false);
   // eslint-disable-next-line react-hooks/set-state-in-effect -- marks the page interactive once React has hydrated
   useEffect(() => setHydrated(true), []);
-  // An "Upload inventory" button on another tab opens the Inventory tab.
-  useEffect(() => onOpenInventoryImport(() => setTab('inventory')), []);
+  // A button on one tab that opens another ("Upload inventory", "Open the food matrix").
+  useEffect(() => onOpenTab((t) => setTab(t)), []);
 
   return (
     <div className="flex flex-col gap-6" data-hydrated={hydrated ? 'true' : 'false'}>
@@ -61,7 +63,19 @@ export default function Calculator() {
       {/* Every tab stays mounted, so switching tabs never loses a dish being built. */}
       {TABS.map((t) => (
         <div key={t.id} role="tabpanel" id={`panel-${t.id}`} aria-labelledby={`tab-${t.id}`} hidden={tab !== t.id}>
-          {t.id === 'plate' ? <PlateCalculator /> : t.id === 'ingredients' ? <IngredientsView /> : t.id === 'menu' ? <MenuCheck /> : t.id === 'inventory' ? <InventoryView /> : <YieldCalculator />}
+          {t.id === 'plate' ? (
+            <PlateCalculator />
+          ) : t.id === 'ingredients' ? (
+            <IngredientsView />
+          ) : t.id === 'menu' ? (
+            <MenuCheck />
+          ) : t.id === 'matrix' ? (
+            <FoodMatrix />
+          ) : t.id === 'inventory' ? (
+            <InventoryView />
+          ) : (
+            <YieldCalculator />
+          )}
         </div>
       ))}
     </div>

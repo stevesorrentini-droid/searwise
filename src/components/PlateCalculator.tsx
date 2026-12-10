@@ -5,6 +5,7 @@ import { formatMoney, UNIT_LABELS, type Unit } from '@/lib/costing';
 import { dishCost, isSub, linkLine, linkSubRecipe, newId, subRecipeUnitCost, type Dish, type DishKind, type DishLine } from '@/lib/dishes';
 import { parseAmount } from '@/lib/parse';
 import { useAuth } from './AuthProvider';
+import PlateAllergens from './PlateAllergens';
 import { useKitchen } from './KitchenProvider';
 import { ErrorText, Field, PricePanel, UnitSelect, inputClass } from './ui';
 
@@ -107,10 +108,11 @@ export default function PlateCalculator() {
     }
     // The example gets its own id the first time it's saved, so it becomes yours.
     // Plates sold are edited on the menu check-up, so keep whatever is saved there now.
-    const latestSold = dishes.find((d) => d.id === dish.id)?.sold;
+    // The same for allergens, checked on the food matrix.
+    const latest = dishes.find((d) => d.id === dish.id);
     const toSave = isExample
       ? { ...dish, id: newId(), lines: dish.lines.map((l) => ({ ...l, id: newId() })) }
-      : { ...dish, sold: latestSold ?? dish.sold };
+      : { ...dish, sold: latest?.sold ?? dish.sold, matrix: latest?.matrix ?? dish.matrix };
     setSaveState('saving');
     try {
       await saveDish(toSave);
@@ -435,6 +437,8 @@ export default function PlateCalculator() {
           onMenuPrice={(v) => edit({ menuPrice: v })}
         />
       )}
+
+      {!sub && isSaved && <PlateAllergens key={dish.id} dishId={dish.id} />}
     </div>
   );
 }
