@@ -4,7 +4,7 @@
   "private": true,
   "description": "Plate costing for kitchens: cost any dish, test your yields, and price to a target food cost %.",
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev -p 3001",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",

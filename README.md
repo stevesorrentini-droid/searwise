@@ -89,7 +89,7 @@ Testing choices:
 
 ```bash
 npm install
-npm run dev          # http://localhost:3000
+npm run dev          # http://localhost:3001 (Shakewise keeps 3000, so both can run at once)
 ```
 
 ## Test it
