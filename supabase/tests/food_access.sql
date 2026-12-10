@@ -21,6 +21,9 @@ insert into auth.users values ('aaaaaaaa-0000-0000-0000-000000000001','a@x.com')
 insert into public.venues (id,user_id,name) values ('aaaaaaaa-1111-0000-0000-000000000001','aaaaaaaa-0000-0000-0000-000000000001','A kitchen'),('bbbbbbbb-1111-0000-0000-000000000002','bbbbbbbb-0000-0000-0000-000000000002','B kitchen');
 
 \i supabase/001_food_ingredients_and_dishes.sql
+\i supabase/002_food_dishes_sold.sql
+-- 002 again: safe to run twice
+\i supabase/002_food_dishes_sold.sql
 
 \set ON_ERROR_STOP 0
 set role authenticated;
@@ -34,11 +37,20 @@ insert into public.food_ingredients (venue_id,name,price,pack_size,pack_unit) va
 insert into public.food_ingredients (venue_id,name,price,pack_size,pack_unit,yield_pct) values ('aaaaaaaa-1111-0000-0000-000000000001','Bad yield',1,1,'lb',1.5);
 insert into public.food_ingredients (venue_id,name,price,pack_size,pack_unit) values ('aaaaaaaa-1111-0000-0000-000000000001','Bad unit',1,1,'bushel');
 select 'A sees ingredients' as t, count(*) from public.food_ingredients;
+-- Plates sold (002): ok, then EXPECT ERROR twice (negative, too big)
+update public.food_dishes set sold = 90 where name = 'Seared salmon';
+update public.food_dishes set sold = -1 where name = 'Seared salmon';
+update public.food_dishes set sold = 2000000 where name = 'Seared salmon';
+select 'A dish sold (expect 90)' as t, sold from public.food_dishes;
+-- A sub-recipe with its batch size
+insert into public.food_dishes (id,venue_id,name,kind,lines,makes_qty,makes_unit) values (gen_random_uuid(),'aaaaaaaa-1111-0000-0000-000000000001','Beurre blanc','sub','[]',32,'floz');
 -- B
 select set_config('request.jwt.claim.sub','bbbbbbbb-0000-0000-0000-000000000002',false);
 select 'B sees A ingredients' as t, count(*) from public.food_ingredients;
 select 'B sees A dishes' as t, count(*) from public.food_dishes;
 update public.food_ingredients set price = 0;
+update public.food_dishes set sold = 1;
+select 'B changed A sold (expect 0)', count(*) from public.food_dishes where sold = 1;
 select 'B updated rows (expect 0)', count(*) from public.food_ingredients where price = 0;
 -- anon
 reset role; set role anon;

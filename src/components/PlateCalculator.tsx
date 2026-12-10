@@ -1,8 +1,9 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { formatMoney, UNIT_LABELS } from '@/lib/costing';
-import { dishCost, linkLine, newId, type Dish, type DishLine } from '@/lib/dishes';
+import { formatMoney, UNIT_LABELS, type Unit } from '@/lib/costing';
+import { dishCost, isSub, linkLine, linkSubRecipe, newId, subRecipeUnitCost, type Dish, type DishKind, type DishLine } from '@/lib/dishes';
+import { parseAmount } from '@/lib/parse';
 import { useAuth } from './AuthProvider';
 import { useKitchen } from './KitchenProvider';
 import { ErrorText, Field, PricePanel, UnitSelect, inputClass } from './ui';
@@ -16,7 +17,7 @@ const EXAMPLE_LINES: DishLine[] = [
   { id: 'r5', name: 'Lemon', price: '18', packSize: '40', packUnit: 'each', yieldPct: '100', qty: '0.5', unit: 'each' },
 ];
 
-const EXAMPLE: Dish = { id: 'example', name: 'Seared salmon', lines: EXAMPLE_LINES, menuPrice: '28', targetPct: '30' };
+const EXAMPLE: Dish = { id: 'example', name: 'Seared salmon', kind: 'dish', lines: EXAMPLE_LINES, menuPrice: '28', targetPct: '30' };
 
 const blankLine = (): DishLine => ({
   id: newId(),
@@ -29,17 +30,26 @@ const blankLine = (): DishLine => ({
   unit: 'oz',
 });
 
+/** A line's picker value: "i:<id>" for an ingredient, "r:<id>" for a sub-recipe, "" for typed in. */
+function pickValue(line: DishLine): string {
+  if (line.recipeId) return `r:${line.recipeId}`;
+  if (line.ingredientId) return `i:${line.ingredientId}`;
+  return '';
+}
+
 export default function PlateCalculator() {
-  const { ingredients, ingredientMap, dishes, saveDish, deleteDish, mode } = useKitchen();
+  const { ingredients, dishes, costContext, saveDish, deleteDish, mode } = useKitchen();
   const { enabled, openSignIn } = useAuth();
   const [dish, setDish] = useState<Dish>(EXAMPLE);
   const [savedAs, setSavedAs] = useState<string | null>(null);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [saveError, setSaveError] = useState('');
 
+  const sub = isSub(dish);
   const isExample = dish.id === 'example';
   const isSaved = dishes.some((d) => d.id === dish.id);
   const changed = savedAs !== JSON.stringify(dish);
+  const noun = sub ? 'sub-recipe' : 'dish';
 
   const edit = (patch: Partial<Dish>) => {
     setDish((d) => ({ ...d, ...patch }));
@@ -50,10 +60,11 @@ export default function PlateCalculator() {
   const remove = (id: string) => edit({ lines: dish.lines.filter((l) => l.id !== id) });
   const add = () => edit({ lines: [...dish.lines, blankLine()] });
 
-  function startBlank() {
-    setDish({ id: newId(), name: '', lines: [blankLine()], menuPrice: '', targetPct: dish.targetPct || '30' });
+  function startBlank(kind: DishKind) {
+    setDish({ id: newId(), name: '', kind, lines: [blankLine()], menuPrice: '', targetPct: '30', makesQty: '', makesUnit: 'floz' });
     setSavedAs(null);
     setSaveState('idle');
+    setSaveError('');
   }
 
   function openDish(id: string) {
@@ -67,17 +78,39 @@ export default function PlateCalculator() {
       setSavedAs(JSON.stringify(found));
     }
     setSaveState('idle');
+    setSaveError('');
+  }
+
+  function pick(line: DishLine, value: string) {
+    if (value.startsWith('i:')) {
+      const ing = costContext.ingredients.get(value.slice(2));
+      if (ing) update(line.id, linkLine(line, ing));
+    } else if (value.startsWith('r:')) {
+      const r = costContext.dishes.get(value.slice(2));
+      if (r) update(line.id, linkSubRecipe(line, r));
+    } else {
+      update(line.id, { ingredientId: null, recipeId: null });
+    }
   }
 
   async function save() {
     setSaveError('');
     if (!dish.name.trim()) {
       setSaveState('error');
-      setSaveError('Give the dish a name to save it.');
+      setSaveError(`Give the ${noun} a name to save it.`);
+      return;
+    }
+    if (sub && !((parseAmount(dish.makesQty ?? '') ?? 0) > 0)) {
+      setSaveState('error');
+      setSaveError('Enter how much one batch makes, so dishes can use it by the ounce or cup.');
       return;
     }
     // The example gets its own id the first time it's saved, so it becomes yours.
-    const toSave = isExample ? { ...dish, id: newId(), lines: dish.lines.map((l) => ({ ...l, id: newId() })) } : dish;
+    // Plates sold are edited on the menu check-up, so keep whatever is saved there now.
+    const latestSold = dishes.find((d) => d.id === dish.id)?.sold;
+    const toSave = isExample
+      ? { ...dish, id: newId(), lines: dish.lines.map((l) => ({ ...l, id: newId() })) }
+      : { ...dish, sold: latestSold ?? dish.sold };
     setSaveState('saving');
     try {
       await saveDish(toSave);
@@ -92,37 +125,80 @@ export default function PlateCalculator() {
 
   async function removeDish() {
     if (!isSaved) return;
+    const usedBy = dishes.filter((d) => d.lines.some((l) => l.recipeId === dish.id)).map((d) => d.name || 'a dish');
+    if (usedBy.length) {
+      setSaveState('error');
+      setSaveError(`${dish.name} is used in ${usedBy.join(', ')}. Take it out of those first.`);
+      return;
+    }
     await deleteDish(dish.id);
     setDish(EXAMPLE);
     setSavedAs(null);
     setSaveState('idle');
   }
 
-  const { total, lines: costs } = useMemo(() => dishCost(dish.lines, ingredientMap), [dish.lines, ingredientMap]);
+  // The dish being edited starts the path, so a sauce can't end up using itself.
+  const { total, lines: costs } = useMemo(() => dishCost(dish.lines, costContext, [dish.id]), [dish.lines, costContext, dish.id]);
+  const subRecipes = dishes.filter((d) => isSub(d) && d.id !== dish.id).sort((a, b) => a.name.localeCompare(b.name));
+  const makes = parseAmount(dish.makesQty ?? '');
+  const makesUnit: Unit = dish.makesUnit ?? 'floz';
+  // Cost per unit of this batch, worked out the same way dishes that use it will see it.
+  const perUnit = useMemo(() => {
+    if (!sub || total === null || !makes || makes <= 0) return null;
+    try {
+      return subRecipeUnitCost({ ...dish, lines: dish.lines }, makesUnit, costContext);
+    } catch {
+      return null;
+    }
+  }, [sub, total, makes, dish, makesUnit, costContext]);
+
+  const sortedDishes = [...dishes].sort((a, b) => Number(isSub(a)) - Number(isSub(b)) || a.name.localeCompare(b.name));
 
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-          <div className="sm:w-80">
-            <Field label="Dish">
-              <input className={inputClass} value={dish.name} onChange={(e) => edit({ name: e.target.value })} data-testid="dish" />
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+          <fieldset className="flex flex-col gap-1.5 text-sm">
+            <legend className="mb-1.5 text-muted">This is a</legend>
+            <div className="flex overflow-hidden rounded-md border border-line" role="radiogroup">
+              {(['dish', 'sub'] as const).map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  role="radio"
+                  aria-checked={(dish.kind ?? 'dish') === k}
+                  onClick={() => edit(k === 'sub' ? { kind: 'sub', makesUnit: dish.makesUnit ?? 'floz' } : { kind: 'dish' })}
+                  className={'min-h-11 px-3 ' + ((dish.kind ?? 'dish') === k ? 'bg-copper text-ink' : 'text-muted hover:text-cream')}
+                  data-testid={`kind-${k}`}
+                >
+                  {k === 'dish' ? 'Menu dish' : 'Sub-recipe'}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+          <div className="sm:w-72">
+            <Field label={sub ? 'Sub-recipe' : 'Dish'}>
+              <input
+                className={inputClass}
+                value={dish.name}
+                placeholder={sub ? 'e.g. Beurre blanc' : 'e.g. Braised short rib'}
+                onChange={(e) => edit({ name: e.target.value })}
+                data-testid="dish"
+              />
             </Field>
           </div>
           {dishes.length > 0 && (
             <div className="sm:w-64">
-              <Field label="Open a saved dish">
+              <Field label="Open a saved dish or sub-recipe">
                 <select className={inputClass} value={isSaved ? dish.id : ''} onChange={(e) => openDish(e.target.value)} data-testid="dish-select">
                   <option value="" disabled>
                     {isSaved ? '' : 'Choose…'}
                   </option>
-                  {[...dishes]
-                    .sort((a, b) => a.name.localeCompare(b.name))
-                    .map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.name || 'Untitled dish'}
-                      </option>
-                    ))}
+                  {sortedDishes.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {(d.name || 'Untitled') + (isSub(d) ? ' (sub-recipe)' : '')}
+                    </option>
+                  ))}
                   <option value="example">Example: Seared salmon</option>
                 </select>
               </Field>
@@ -137,23 +213,38 @@ export default function PlateCalculator() {
             className="min-h-11 rounded-md bg-copper px-4 text-sm font-medium text-ink disabled:opacity-60"
             data-testid="save-dish"
           >
-            {saveState === 'saving' ? 'Saving…' : isSaved ? 'Save changes' : 'Save dish'}
+            {saveState === 'saving' ? 'Saving…' : isSaved ? 'Save changes' : sub ? 'Save sub-recipe' : 'Save dish'}
           </button>
           <button
             type="button"
-            onClick={startBlank}
+            onClick={() => startBlank('dish')}
             className="min-h-11 rounded-md border border-line px-4 text-sm text-muted hover:border-copper hover:text-cream"
             data-testid="clear"
           >
             Start a blank plate
           </button>
+          <button
+            type="button"
+            onClick={() => startBlank('sub')}
+            className="min-h-11 rounded-md border border-line px-4 text-sm text-muted hover:border-copper hover:text-cream"
+            data-testid="new-sub"
+          >
+            New sub-recipe
+          </button>
           {isSaved && (
             <button type="button" onClick={() => void removeDish()} className="min-h-11 px-2 text-sm text-muted underline" data-testid="delete-dish">
-              Delete dish
+              Delete {noun}
             </button>
           )}
         </div>
       </div>
+
+      {sub && (
+        <p className="text-sm text-muted">
+          A sub-recipe is a sauce, stock, dressing or blend made in a batch. Save it, then pick it in any dish, and the dish reprices
+          when anything in the batch changes price.
+        </p>
+      )}
 
       {saveState === 'saved' && !changed && (
         <p className="text-sm text-good" role="status" data-testid="save-status">
@@ -181,31 +272,47 @@ export default function PlateCalculator() {
         {dish.lines.map((line, i) => {
           const r = costs[i];
           const linked = r.linked;
+          const usesSub = r.sub;
+          const followsSomething = Boolean(linked || usesSub || line.recipeId);
           return (
             <li key={line.id} className="rounded-xl border border-line bg-panel p-4" data-testid="ingredient">
-              {ingredients.length > 0 && (
+              {(ingredients.length > 0 || subRecipes.length > 0) && (
                 <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
                   <select
                     className={inputClass + ' w-auto max-w-full'}
-                    aria-label="From your price list"
-                    value={linked?.id ?? ''}
-                    onChange={(e) => {
-                      const ing = ingredientMap.get(e.target.value);
-                      if (ing) update(line.id, linkLine(line, ing));
-                      else update(line.id, { ingredientId: null });
-                    }}
+                    aria-label="From your price list or sub-recipes"
+                    value={pickValue(line)}
+                    onChange={(e) => pick(line, e.target.value)}
                     data-testid="ing-link"
                   >
-                    <option value="">Type it in, or pick from your price list…</option>
-                    {ingredients.map((ing) => (
-                      <option key={ing.id} value={ing.id}>
-                        {ing.name}
-                      </option>
-                    ))}
+                    <option value="">Type it in, or pick from your list…</option>
+                    {ingredients.length > 0 && (
+                      <optgroup label="Price list">
+                        {ingredients.map((ing) => (
+                          <option key={ing.id} value={`i:${ing.id}`}>
+                            {ing.name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {subRecipes.length > 0 && (
+                      <optgroup label="Your sub-recipes">
+                        {subRecipes.map((s) => (
+                          <option key={s.id} value={`r:${s.id}`}>
+                            {s.name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
                   </select>
                   {linked && (
                     <span className="text-xs text-copper" data-testid="ing-linked">
                       Follows your price list: {formatMoney(linked.price)} for {linked.pack_size} {UNIT_LABELS[linked.pack_unit]}
+                    </span>
+                  )}
+                  {usesSub && (
+                    <span className="text-xs text-copper" data-testid="ing-sub">
+                      Your sub-recipe, makes {usesSub.makesQty} {UNIT_LABELS[usesSub.makesUnit ?? 'floz']}
                     </span>
                   )}
                 </div>
@@ -222,28 +329,36 @@ export default function PlateCalculator() {
                     />
                   </Field>
                 </div>
-                <div className="lg:col-span-2">
-                  <Field label="You pay ($)">
-                    <input className={inputClass} inputMode="decimal" value={line.price} disabled={Boolean(linked)} onChange={(e) => update(line.id, { price: e.target.value })} data-testid="ing-price" />
-                  </Field>
-                </div>
+                {usesSub || line.recipeId ? (
+                  <div className="col-span-2 sm:col-span-4 lg:col-span-5 self-center text-sm text-muted">
+                    Costed from the sub-recipe&apos;s ingredients.
+                  </div>
+                ) : (
+                  <>
+                    <div className="lg:col-span-2">
+                      <Field label="You pay ($)">
+                        <input className={inputClass} inputMode="decimal" value={line.price} disabled={followsSomething} onChange={(e) => update(line.id, { price: e.target.value })} data-testid="ing-price" />
+                      </Field>
+                    </div>
+                    <div className="lg:col-span-1">
+                      <Field label="For">
+                        <input className={inputClass} inputMode="decimal" value={line.packSize} disabled={followsSomething} onChange={(e) => update(line.id, { packSize: e.target.value })} data-testid="ing-pack" />
+                      </Field>
+                    </div>
+                    <div className="lg:col-span-1">
+                      <Field label="Unit">
+                        <UnitSelect label="Pack unit" value={line.packUnit} onChange={(u) => update(line.id, { packUnit: u })} testId="ing-pack-unit" disabled={followsSomething} />
+                      </Field>
+                    </div>
+                    <div className="lg:col-span-1">
+                      <Field label="Yield %">
+                        <input className={inputClass} inputMode="decimal" value={line.yieldPct} disabled={followsSomething} onChange={(e) => update(line.id, { yieldPct: e.target.value })} data-testid="ing-yield" />
+                      </Field>
+                    </div>
+                  </>
+                )}
                 <div className="lg:col-span-1">
-                  <Field label="For">
-                    <input className={inputClass} inputMode="decimal" value={line.packSize} disabled={Boolean(linked)} onChange={(e) => update(line.id, { packSize: e.target.value })} data-testid="ing-pack" />
-                  </Field>
-                </div>
-                <div className="lg:col-span-1">
-                  <Field label="Unit">
-                    <UnitSelect label="Pack unit" value={line.packUnit} onChange={(u) => update(line.id, { packUnit: u })} testId="ing-pack-unit" disabled={Boolean(linked)} />
-                  </Field>
-                </div>
-                <div className="lg:col-span-1">
-                  <Field label="Yield %">
-                    <input className={inputClass} inputMode="decimal" value={line.yieldPct} disabled={Boolean(linked)} onChange={(e) => update(line.id, { yieldPct: e.target.value })} data-testid="ing-yield" />
-                  </Field>
-                </div>
-                <div className="lg:col-span-1">
-                  <Field label="On plate">
+                  <Field label={sub ? 'In batch' : 'On plate'}>
                     <input className={inputClass} inputMode="decimal" value={line.qty} onChange={(e) => update(line.id, { qty: e.target.value })} data-testid="ing-qty" />
                   </Field>
                 </div>
@@ -285,14 +400,41 @@ export default function PlateCalculator() {
         + Add ingredient
       </button>
 
-      <PricePanel
-        cost={total}
-        dish={dish.name}
-        target={dish.targetPct}
-        onTarget={(v) => edit({ targetPct: v })}
-        menuPrice={dish.menuPrice}
-        onMenuPrice={(v) => edit({ menuPrice: v })}
-      />
+      {sub ? (
+        <section aria-label="Batch cost" className="flex flex-col gap-4 rounded-xl border border-line bg-panel/60 p-5">
+          <div className="grid grid-cols-2 gap-4 sm:max-w-md">
+            <Field label="One batch makes">
+              <input className={inputClass} inputMode="decimal" value={dish.makesQty ?? ''} onChange={(e) => edit({ makesQty: e.target.value })} data-testid="makes-qty" />
+            </Field>
+            <Field label="Unit">
+              <UnitSelect label="Batch unit" value={makesUnit} onChange={(u) => edit({ makesUnit: u })} testId="makes-unit" />
+            </Field>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="rounded-lg border border-line bg-panel px-4 py-3">
+              <div className="text-xs uppercase tracking-wider text-muted">Batch cost</div>
+              <div className="mt-1 text-2xl font-semibold tabular-nums text-cream" data-testid="batch-cost">
+                {total === null ? '—' : formatMoney(total)}
+              </div>
+            </div>
+            <div className="rounded-lg border border-line bg-panel px-4 py-3">
+              <div className="text-xs uppercase tracking-wider text-muted">Cost per {UNIT_LABELS[makesUnit]}</div>
+              <div className="mt-1 text-2xl font-semibold tabular-nums text-cream" data-testid="per-unit">
+                {perUnit === null ? '—' : formatMoney(perUnit)}
+              </div>
+            </div>
+          </div>
+        </section>
+      ) : (
+        <PricePanel
+          cost={total}
+          dish={dish.name}
+          target={dish.targetPct}
+          onTarget={(v) => edit({ targetPct: v })}
+          menuPrice={dish.menuPrice}
+          onMenuPrice={(v) => edit({ menuPrice: v })}
+        />
+      )}
     </div>
   );
 }
