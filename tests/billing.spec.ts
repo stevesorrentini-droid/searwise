@@ -91,6 +91,21 @@ test.describe('Searwise Pro', () => {
     await expect(page.getByRole('heading', { name: 'Terms of Service' })).toBeVisible();
   });
 
+  test('a Searwise Pro venue can add Shakewise to the same plan', async ({ page }) => {
+    const subs = [sub({ product: 'searwise' })];
+    await signedIn(page, subs);
+    await page.route('**/api/billing/bundle', (route) => {
+      subs[0].product = 'bundle';
+      return route.fulfill({ json: { ok: true } });
+    });
+    await openApp(page, '/?billing=preview');
+    await expect(page.getByTestId('plan-badge')).toHaveText('Pro');
+    await page.getByTestId('add-shakewise').click();
+    await expect(page.getByTestId('plan-badge')).toHaveText('Pro · with Shakewise');
+    await expect(page.getByTestId('add-shakewise')).toHaveCount(0);
+    await expect(page.getByTestId('billing-message').first()).toHaveText('Done: Searwise and Shakewise are on one plan now.');
+  });
+
   test('Pro is per venue: another venue’s subscription doesn’t count', async ({ page }) => {
     await signedIn(page, [sub({ venue_id: '00000000-0000-4000-8000-000000000777' })]);
     await openApp(page, '/?billing=preview');

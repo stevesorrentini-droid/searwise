@@ -42,7 +42,7 @@ test.describe('Which app a subscription is for', () => {
 
 test.describe('A venue’s billing', () => {
   test('nothing yet', () => {
-    expect(venueBilling([], V1)).toEqual({ searwise: null, shakewiseOnly: null, hadAny: false });
+    expect(venueBilling([], V1)).toEqual({ searwise: null, shakewiseOnly: null, searwiseOnly: null, hadAny: false });
   });
 
   test('a Shakewise Pro venue can add Searwise', () => {
@@ -64,6 +64,13 @@ test.describe('A venue’s billing', () => {
     const b = venueBilling([row({ product: 'bundle' })], V1);
     expect(b.searwise?.product).toBe('bundle');
     expect(b.shakewiseOnly).toBeNull();
+    expect(b.searwiseOnly).toBeNull();
+  });
+
+  test('a Searwise-only venue can add Shakewise', () => {
+    const b = venueBilling([row({ product: 'searwise' })], V1);
+    expect(b.searwise?.product).toBe('searwise');
+    expect(b.searwiseOnly?.product).toBe('searwise');
   });
 });
 

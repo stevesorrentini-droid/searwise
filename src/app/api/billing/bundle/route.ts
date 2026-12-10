@@ -4,8 +4,9 @@ import { ownVenue } from '@/lib/server/pro';
 import { getStripe, NOT_SET_UP } from '@/lib/server/stripe';
 
 /**
- * Adds Searwise to a venue's Shakewise Pro: the same subscription moves to the bundle price
- * (prorated), so nobody pays for two subscriptions. Shakewise's webhook records the change.
+ * Puts both apps on one plan: a venue's Shakewise Pro (adding Searwise) or Searwise Pro (adding
+ * Shakewise) moves to the bundle price on the same subscription, prorated, so nobody pays for two
+ * subscriptions. Shakewise's webhook records the change.
  */
 export async function POST(req: Request) {
   const stripe = getStripe();
@@ -18,11 +19,15 @@ export async function POST(req: Request) {
   const venueId = await ownVenue(db, user.id, body?.venueId);
   if (!venueId) return errorResponse(400, 'Pick a venue first, then try again.');
 
-  const { data } = await db.from('subscriptions').select('*').eq('user_id', user.id).eq('venue_id', venueId);
+  const { data, error } = await db.from('subscriptions').select('*').eq('user_id', user.id).eq('venue_id', venueId);
+  if (error) return errorResponse(502, "Couldn't check your plan. Try again in a minute.");
   const billing = venueBilling((data ?? []) as SubRow[], venueId);
-  if (billing.searwise) return errorResponse(409, 'This venue already has Searwise Pro.');
-  const subId = billing.shakewiseOnly?.stripe_subscription_id;
-  if (!subId) return errorResponse(404, "This venue doesn't have Shakewise Pro to add Searwise to.");
+  const subId = (billing.shakewiseOnly ?? billing.searwiseOnly)?.stripe_subscription_id;
+  if (!subId) {
+    return billing.searwise
+      ? errorResponse(409, 'This venue already has both apps.')
+      : errorResponse(404, "This venue doesn't have a plan to add to. Start Searwise Pro instead.");
+  }
 
   try {
     const sub = await stripe.subscriptions.retrieve(subId);
@@ -36,6 +41,6 @@ export async function POST(req: Request) {
     return Response.json({ ok: true });
   } catch (err) {
     console.error('Bundle switch failed', err);
-    return errorResponse(502, "Couldn't add Searwise to your plan. Try again in a minute, or use Manage billing.");
+    return errorResponse(502, "Couldn't change your plan. Try again in a minute, or use Manage billing.");
   }
 }

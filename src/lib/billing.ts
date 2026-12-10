@@ -103,6 +103,8 @@ export interface VenueBilling {
   searwise: SubRow | null;
   /** A live Shakewise-only subscription on this venue: it can become the bundle instead of a second subscription. */
   shakewiseOnly: SubRow | null;
+  /** A live Searwise-only subscription on this venue: Shakewise can be added to it the same way. */
+  searwiseOnly: SubRow | null;
   /** Has this person ever had a subscription (for either app)? The free trial is once per person. */
   hadAny: boolean;
 }
@@ -112,6 +114,7 @@ export function venueBilling(rows: SubRow[], venueId: string | null): VenueBilli
   return {
     searwise: here.find(givesSearwise) ?? null,
     shakewiseOnly: here.find((r) => isProStatus(r.status) && productOf(r) === 'shakewise') ?? null,
+    searwiseOnly: here.find((r) => isProStatus(r.status) && productOf(r) === 'searwise') ?? null,
     hadAny: rows.length > 0,
   };
 }
@@ -186,7 +189,7 @@ export function checkoutParams(o: {
 }
 
 /**
- * Turns a Shakewise Pro subscription into the bundle: the same subscription, the bundle's price,
+ * Turns a one-app subscription (Shakewise Pro, or Searwise Pro) into the bundle: the same subscription, the bundle's price,
  * prorated, so the venue never pays for Shakewise twice. On a trial, nothing is charged until it ends.
  */
 export function bundleSwitchParams(itemId: string, bundlePriceId: string): Stripe.SubscriptionUpdateParams {

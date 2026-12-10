@@ -110,6 +110,11 @@ export function PlanBadge() {
           <span className="rounded-full bg-copper px-3 py-1 text-xs font-medium text-ink" data-testid="plan-badge">
             {label}
           </span>
+          {billing.searwiseOnly && (
+            <button type="button" disabled={busy} onClick={() => void act('add')} className="min-h-11 text-sm text-copper underline disabled:opacity-60" data-testid="add-shakewise">
+              Add Shakewise · {PRICES.bundle.label} for both
+            </button>
+          )}
           {sub && (
             <button type="button" disabled={busy} onClick={() => void act('portal')} className="min-h-11 text-sm text-copper underline disabled:opacity-60" data-testid="manage-billing">
               {busy ? 'Opening…' : 'Manage billing'}

@@ -25,7 +25,7 @@ export interface PlanState {
   message: { tone: 'good' | 'bad' | 'muted'; text: string } | null;
 }
 
-const EMPTY: VenueBilling = { searwise: null, shakewiseOnly: null, hadAny: false };
+const EMPTY: VenueBilling = { searwise: null, shakewiseOnly: null, searwiseOnly: null, hadAny: false };
 const PlanContext = createContext<PlanState | null>(null);
 
 export function usePlan(): PlanState {
@@ -130,7 +130,7 @@ export function PlanProvider({ children }: { children: ReactNode }) {
         if (!res.ok) throw new Error(body.error ?? 'Something went wrong. Try again.');
         if (body.url) return window.location.assign(body.url);
         // Added to Shakewise Pro: no checkout, the plan changes in place.
-        setMessage({ tone: 'good', text: 'Searwise is added to your Shakewise Pro. Both apps are on one plan now.' });
+        setMessage({ tone: 'good', text: 'Done: Searwise and Shakewise are on one plan now.' });
         setReloads((n) => n + 1);
         setBusy(false);
       } catch (e) {
