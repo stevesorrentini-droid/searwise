@@ -220,12 +220,16 @@ export interface Suggestion {
   from: string[];
 }
 
-/** What a dish's ingredient names suggest, in matrix order, with where each one comes from. */
+/**
+ * What a dish suggests, in matrix order, with where each one comes from: its own name first
+ * ("Seared salmon" is fish even before the salmon is on the plate's list), then its ingredients.
+ */
 export function suggestAllergens(dish: Pick<Dish, 'lines' | 'name'>, ctx: CostContext): Suggestion[] {
   const from = new Map<Allergen, string[]>();
-  for (const { name, via } of namesIn(dish, ctx)) {
+  const sources = [...(dish.name.trim() ? [{ name: dish.name.trim(), via: null, own: true }] : []), ...namesIn(dish, ctx).map((n) => ({ ...n, own: false }))];
+  for (const { name, via, own } of sources) {
     for (const a of allergensInName(name)) {
-      const label = via ? `${name} (in ${via})` : name;
+      const label = own ? `${name} (the dish name)` : via ? `${name} (in ${via})` : name;
       const list = from.get(a) ?? [];
       if (!list.includes(label)) list.push(label);
       from.set(a, list);

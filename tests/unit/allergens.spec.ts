@@ -85,8 +85,17 @@ test.describe('A dish', () => {
   test('suggestions follow sub-recipes and say where they come from', () => {
     expect(suggestAllergens(PLATE, ctx)).toEqual([
       { allergen: 'milk', from: ['Lemon beurre blanc', 'Butter, unsalted (in Lemon beurre blanc)'] },
-      { allergen: 'fish', from: ['Salmon, whole'] },
+      { allergen: 'fish', from: ['Seared salmon (the dish name)', 'Salmon, whole'] },
     ]);
+  });
+
+  test('the dish name counts, even before its main ingredient is on the list', () => {
+    const noSalmon: Dish = { ...PLATE, lines: [line('l1', 'Brussels'), line('l2', 'Butter'), line('l3', 'Jasmine rice')] };
+    expect(suggestAllergens(noSalmon, ctx)).toEqual([
+      { allergen: 'milk', from: ['Butter'] },
+      { allergen: 'fish', from: ['Seared salmon (the dish name)'] },
+    ]);
+    expect(suggestAllergens({ ...noSalmon, name: '  ' }, ctx).map((s) => s.allergen)).toEqual(['milk']);
   });
 
   test('a sub-recipe that uses itself is read once, not forever', () => {
