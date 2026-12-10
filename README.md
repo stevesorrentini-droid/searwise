@@ -25,6 +25,7 @@ Built and tested by [Steven Sorrentini](https://github.com/stevesorrentini-droid
 | **Menu check-up**: every dish on one screen, worst food cost % first, the price that fixes anything over target, and Star / Plowhorse / Puzzle / Dog once plates sold are entered | `src/components/MenuCheck.tsx`, `src/lib/menu-check.ts` | Done |
 | **Invoice scanning**: a photo or PDF from Sysco, US Foods or any vendor is read by AI (packs like "4/5 LB" multiplied out, catch weight saved per lb), matched to your ingredients, checked line by line, then saved; shows the prices that rose and the dishes they push over target. A built-in sample invoice works with no account | `src/components/InvoiceScanner.tsx`, `src/lib/invoice.ts`, `src/app/api/invoices/read/route.ts` | Done |
 | **Inventory**: count area by area (walk-in, freezer, reach-ins, dry storage) as full packs plus the open one; what it's worth; an order list from pars; what was used between counts, and how much of it the plates sold explain (through sub-recipes and yield). Received fills itself from scanned invoices | `src/components/InventoryView.tsx`, `src/lib/inventory.ts` | Done |
+| **Switch to Shakewise signed in**: "Shakewise ↗" in the header. The server makes a one-time sign-in pass (Supabase `generateLink`, nothing emailed) and sends you to Shakewise's fixed address with it in the #fragment; Shakewise trades it for its own session and opens the same venue. Arriving from Shakewise works the same way | `src/lib/app-switch.ts`, `src/app/api/switch/route.ts` | Done |
 
 ## Database
 

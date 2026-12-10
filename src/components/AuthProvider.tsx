@@ -4,6 +4,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { Session } from '@supabase/supabase-js';
 import { getSupabase, takeSignInLink } from '@/lib/supabase';
 import { EXPIRED_LINK_MESSAGE } from '@/lib/sign-in-link';
+import { HANDOFF_FAILED_MESSAGE } from '@/lib/app-switch';
+import { setOpenVenueId } from '@/lib/venues';
 import { track, type SignInSource } from '@/lib/analytics';
 
 /** Work to finish before signing out (e.g. a dish edit still waiting to save). */
@@ -87,6 +89,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // No `cancelled` check: in development React runs this twice, and the link is taken once.
         if (error) setLinkError(EXPIRED_LINK_MESSAGE);
         else setLinkSignedIn(true);
+      } else if (link?.kind === 'handoff') {
+        // Arrived from Shakewise: trade the one-time pass for this site's own session, and open
+        // the venue that was open there (ignored later if it isn't one of yours).
+        const { error } = await db.auth.verifyOtp({ token_hash: link.tokenHash, type: 'magiclink' });
+        if (error) setLinkError(HANDOFF_FAILED_MESSAGE);
+        else {
+          if (link.venueId) setOpenVenueId(link.venueId);
+          track('app_switch_arrived', {});
+        }
       } else if (link?.kind === 'error') {
         setLinkError(link.message);
       }

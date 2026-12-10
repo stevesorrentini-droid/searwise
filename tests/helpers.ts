@@ -6,7 +6,7 @@ import type { Page, Route } from '@playwright/test';
  * signed-in flows are tested without a real inbox or database.
  */
 export const REF = 'searwise-test';
-const API = `https://${REF}.supabase.co`;
+export const API = `https://${REF}.supabase.co`;
 
 /** Waits until React has hydrated (typing before that can be lost). */
 export async function openApp(page: Page, path = '/'): Promise<void> {
