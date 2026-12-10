@@ -146,6 +146,7 @@ export default function InventoryImport({ onSaved, onClose }: { onSaved: (count:
   /** The AI reads what Searwise can't map on its own (a PDF, a photo, an unusual sheet). */
   async function readWithAI(body: FormData, source: string) {
     setChoices([]);
+    if (venueId) body.append('venue', venueId);
     setStep({ kind: 'reading', what: `Reading ${source}… A long inventory can take a minute or two.` });
     let res: Response;
     try {
@@ -208,7 +209,7 @@ export default function InventoryImport({ onSaved, onClose }: { onSaved: (count:
     setStep({ kind: 'reading', what: 'Getting your Google Sheet…' });
     let res: Response;
     try {
-      res = await fetch('/api/inventory/sheet', { method: 'POST', body: JSON.stringify({ link }), headers: { ...auth, 'Content-Type': 'application/json' } });
+      res = await fetch('/api/inventory/sheet', { method: 'POST', body: JSON.stringify({ link, venueId }), headers: { ...auth, 'Content-Type': 'application/json' } });
     } catch {
       return setStep({ kind: 'pick', error: 'Lost the connection. Check your signal and try again.' });
     }

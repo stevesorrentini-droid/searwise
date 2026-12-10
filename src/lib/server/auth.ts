@@ -15,13 +15,13 @@ export function getAdminDb(): SupabaseClient | null {
 }
 
 /** The signed-in user who sent this request, checked with Supabase. Null if missing or invalid. */
-export async function userFromRequest(req: Request, db: SupabaseClient): Promise<{ id: string } | null> {
+export async function userFromRequest(req: Request, db: SupabaseClient): Promise<{ id: string; email: string | null } | null> {
   const token = req.headers.get('authorization')?.match(/^Bearer (.+)$/i)?.[1];
   if (!token) return null;
   try {
     const { data, error } = await db.auth.getUser(token);
     if (error || !data.user) return null;
-    return { id: data.user.id };
+    return { id: data.user.id, email: data.user.email ?? null };
   } catch {
     return null;
   }

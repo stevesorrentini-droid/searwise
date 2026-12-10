@@ -2,6 +2,7 @@ import AccountBar from '@/components/AccountBar';
 import { AuthProvider } from '@/components/AuthProvider';
 import { KitchenProvider } from '@/components/KitchenProvider';
 import Logo from '@/components/Logo';
+import { PlanProvider } from '@/components/PlanProvider';
 import { VenueProvider } from '@/components/VenueProvider';
 import Workspace from '@/components/Workspace';
 
@@ -9,6 +10,7 @@ export default function Home() {
   return (
     <AuthProvider>
       <VenueProvider>
+        <PlanProvider>
         <KitchenProvider>
           <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-10 px-5 py-10 sm:px-8">
             <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
@@ -37,6 +39,7 @@ export default function Home() {
             </footer>
           </main>
         </KitchenProvider>
+        </PlanProvider>
       </VenueProvider>
     </AuthProvider>
   );

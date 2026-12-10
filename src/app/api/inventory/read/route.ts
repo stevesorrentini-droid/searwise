@@ -3,6 +3,7 @@ import { MAX_INVOICE_BYTES } from '@/lib/invoice';
 import { errorResponse, getAdminDb, userFromRequest } from '@/lib/server/auth';
 import { getAnthropic } from '@/lib/server/invoice-ai';
 import { readInventoryWithAI, type InventorySource } from '@/lib/server/inventory-ai';
+import { hasSearwisePro, ownVenue, PRO_ONLY } from '@/lib/server/pro';
 
 // A few hundred rows can take a couple of minutes to read.
 export const maxDuration = 300;
@@ -29,6 +30,7 @@ export async function POST(req: Request) {
   } catch {
     return errorResponse(400, 'Choose a file to read.');
   }
+  if (!(await hasSearwisePro(db, user.id, await ownVenue(db, user.id, form.get('venue'))))) return errorResponse(402, PRO_ONLY.inventory);
   const file = form.get('file');
   const text = form.get('text');
   let source: InventorySource;

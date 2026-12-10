@@ -28,6 +28,7 @@ import { getSupabase } from '@/lib/supabase';
 import { useAuth } from './AuthProvider';
 import CountExport from './CountExport';
 import InventoryImport from './InventoryImport';
+import { ProGate } from './Upgrade';
 import { UploadIcon } from './UploadInventoryCard';
 import { useKitchen } from './KitchenProvider';
 import { useVenue } from './VenueProvider';
@@ -177,6 +178,18 @@ function CountReport({ count, counts, venueName, onDelete }: { count: FoodCount;
  * second count on, what was used and how much of it the plates sold explain. Signed in only.
  */
 export default function InventoryView() {
+  const { session } = useAuth();
+  // Signed in, inventory is a Pro feature (open during the beta).
+  return session ? (
+    <ProGate feature="Inventory">
+      <InventoryScreen />
+    </ProGate>
+  ) : (
+    <InventoryScreen />
+  );
+}
+
+function InventoryScreen() {
   const { session, enabled, openSignIn } = useAuth();
   const { venue } = useVenue();
   const venueName = venue?.name ?? '';

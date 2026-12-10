@@ -28,6 +28,8 @@ import { useAuth } from './AuthProvider';
 import { useKitchen } from './KitchenProvider';
 import { useVenue } from './VenueProvider';
 import { ErrorText, UnitSelect, inputClass } from './ui';
+import { UpgradeOptions } from './Upgrade';
+import { usePlan } from './PlanProvider';
 
 type Step =
   | { kind: 'closed' }
@@ -145,6 +147,7 @@ export default function InvoiceScanner() {
   const { session, enabled, openSignIn } = useAuth();
   const { ingredients, dishes, saveIngredient } = useKitchen();
   const venueId = useVenue().venue?.id ?? null;
+  const { plan } = usePlan();
   const [step, setStep] = useState<Step>({ kind: 'closed' });
   const [lines, setLines] = useState<InvoiceLine[]>([]);
   const [lineErrors, setLineErrors] = useState<Record<string, string>>({});
@@ -181,6 +184,7 @@ export default function InvoiceScanner() {
     setStep({ kind: 'reading' });
     const form = new FormData();
     form.append('file', prepared.blob, prepared.name);
+    if (venueId) form.append('venue', venueId);
     let res: Response;
     try {
       res = await fetch('/api/invoices/read', { method: 'POST', body: form, headers: { Authorization: `Bearer ${session?.access_token ?? ''}` } });
@@ -315,6 +319,11 @@ export default function InvoiceScanner() {
                 Try a sample invoice
               </button>
             </div>
+          </div>
+        ) : plan === 'free' ? (
+          <div className="flex flex-col gap-3" data-testid="invoice-pro">
+            <p className="text-sm text-cream">Invoice scanning is part of Searwise Pro. The sample invoice shows what you get.</p>
+            <UpgradeOptions />
           </div>
         ) : (
           <div className="flex flex-col gap-3">

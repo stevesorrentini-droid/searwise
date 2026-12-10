@@ -86,7 +86,7 @@ test.describe('Bring in an old inventory', () => {
     await page.getByTestId('import-link').fill('https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/edit#gid=0');
     await page.getByTestId('import-link-go').click();
     await expect(page.getByTestId('import-summary')).toHaveText('your Google Sheet · 3 lines · 1 on your price list · 2 new');
-    expect(sent[0]).toEqual({ link: 'https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/edit#gid=0' });
+    expect(sent[0]).toEqual({ link: 'https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/edit#gid=0', venueId: TEST_VENUE.id });
 
     await line(page, 'Romaine hearts').getByTestId('import-line-use-match').click();
     await expect(line(page, 'Romaine hearts').getByTestId('import-line-outcome')).toContainText('Counts your Romaine (28 lb pack).');
