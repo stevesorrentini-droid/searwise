@@ -101,7 +101,11 @@ export async function mockTable(
     const url = req.url();
     const single = (req.headers()['accept'] ?? '').includes('vnd.pgrst.object');
     const id = new URL(url).searchParams.get('id')?.replace('eq.', '');
-    if (req.method() === 'GET') return route.fulfill({ json: rows });
+    if (req.method() === 'GET') {
+      // One venue's rows when the request asks for one (rows without a venue always match); all of yours for The Pass.
+      const venue = new URL(url).searchParams.get('venue_id')?.replace('eq.', '');
+      return route.fulfill({ json: venue ? rows.filter((r) => r.venue_id === undefined || r.venue_id === venue) : rows });
+    }
     const body = req.postDataJSON();
     sent.push({ method: req.method(), url, body });
     if (req.method() === 'POST') {

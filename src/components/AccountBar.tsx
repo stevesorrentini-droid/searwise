@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { track } from "@/lib/analytics";
-import { SISTER } from "@/lib/app-switch";
+import { openSister, SISTER } from "@/lib/app-switch";
+import { markVenuePicked } from "@/lib/venues";
 import { useAuth } from "./AuthProvider";
 import { useVenue } from "./VenueProvider";
 import SignInForm from "./SignInForm";
@@ -27,7 +28,7 @@ function SwitchApp() {
         href={SISTER.url}
         className={className}
         title={title}
-        onClick={() => track("app_switch_started", { signed_in: false })}
+        onClick={() => track("app_switch_started", { signed_in: false, from: "header" })}
         data-testid="app-switch"
       >
         {label}
@@ -37,27 +38,8 @@ function SwitchApp() {
 
   async function go() {
     setBusy(true);
-    track("app_switch_started", { signed_in: true });
-    let url = SISTER.url;
-    try {
-      const res = await fetch("/api/switch", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${session!.access_token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ venueId: venue?.id ?? null }),
-      });
-      const body = (await res.json().catch(() => null)) as {
-        url?: string;
-      } | null;
-      // Only ever the sister app's own address.
-      if (res.ok && body?.url?.startsWith(`${SISTER.url}/#handoff=`))
-        url = body.url;
-    } catch {
-      // Network trouble: open Shakewise anyway; it will ask you to sign in.
-    }
-    window.location.assign(url);
+    track("app_switch_started", { signed_in: true, from: "header" });
+    await openSister(session!.access_token, venue?.id ?? null);
   }
 
   return (
@@ -178,6 +160,16 @@ export default function AccountBar() {
               <option value="__add">+ Add a venue…</option>
             </select>
           </label>
+        )}
+        {status === "ready" && venues.length > 1 && (
+          <button
+            type="button"
+            onClick={() => markVenuePicked(false)}
+            className="min-h-11 rounded-md px-3 text-copper underline hover:text-cream"
+            data-testid="open-the-pass"
+          >
+            All venues
+          </button>
         )}
         {status === "loading" && (
           <span className="text-muted">Loading your venues…</span>

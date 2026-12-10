@@ -5,7 +5,7 @@ import type { Session } from '@supabase/supabase-js';
 import { getSupabase, takeSignInLink } from '@/lib/supabase';
 import { EXPIRED_LINK_MESSAGE } from '@/lib/sign-in-link';
 import { HANDOFF_FAILED_MESSAGE } from '@/lib/app-switch';
-import { setOpenVenueId } from '@/lib/venues';
+import { markVenuePicked, setOpenVenueId } from '@/lib/venues';
 import { track, type SignInSource } from '@/lib/analytics';
 
 /** Work to finish before signing out (e.g. a dish edit still waiting to save). */
@@ -95,7 +95,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const { error } = await db.auth.verifyOtp({ token_hash: link.tokenHash, type: 'magiclink' });
         if (error) setLinkError(HANDOFF_FAILED_MESSAGE);
         else {
-          if (link.venueId) setOpenVenueId(link.venueId);
+          if (link.venueId) {
+            // Picked already in Shakewise: go straight to its kitchen, not The Pass.
+            setOpenVenueId(link.venueId);
+            markVenuePicked(true);
+          }
           track('app_switch_arrived', {});
         }
       } else if (link?.kind === 'error') {

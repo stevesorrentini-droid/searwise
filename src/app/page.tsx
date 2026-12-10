@@ -1,9 +1,9 @@
 import AccountBar from '@/components/AccountBar';
 import { AuthProvider } from '@/components/AuthProvider';
-import Calculator from '@/components/Calculator';
 import { KitchenProvider } from '@/components/KitchenProvider';
 import Logo from '@/components/Logo';
 import { VenueProvider } from '@/components/VenueProvider';
+import Workspace from '@/components/Workspace';
 
 export default function Home() {
   return (
@@ -26,7 +26,7 @@ export default function Home() {
               <AccountBar />
             </div>
 
-            <Calculator />
+            <Workspace />
 
             <footer className="mt-auto border-t border-line pt-6 text-xs text-muted/80">
               Example prices are for illustration only. Enter your own invoice prices for real numbers. A sister app to{' '}

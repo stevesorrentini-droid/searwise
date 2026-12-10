@@ -16,7 +16,10 @@ type Events = {
   guest_items_moved: { ingredients: number; dishes: number };
   invoice_scan_started: { kind: 'pdf' | 'photo' };
   invoice_sample_opened: Record<string, never>;
-  app_switch_started: { signed_in: boolean };
+  app_switch_started: { signed_in: boolean; from?: 'header' | 'the_pass' };
+  the_pass_viewed: { venues: number };
+  venue_opened: { from: 'the_pass'; venues: number };
+  venue_added: { venues: number };
   app_switch_arrived: Record<string, never>;
   inventory_count_saved: { lines: number; with_sales: boolean };
   deliveries_logged: { lines: number };
