@@ -2,12 +2,16 @@
  * The email sign-in link lands on the site as
  *   /#access_token=…&refresh_token=…&expires_at=…        (it worked)
  *   /#error=access_denied&error_code=otp_expired&…       (expired or already used)
+ *   /#handoff=…&venue=…                                   (switching here from Shakewise; see app-switch.ts)
  * We read it ourselves (instead of letting Supabase do it) so the address can be cleaned
  * with history.replaceState. Supabase clears it with `location.hash = ''`, which adds a new
  * history entry and leaves the tokens one Back press away on a shared computer.
  */
+import { HANDOFF_FAILED_MESSAGE, HANDOFF_TOKEN, UUID } from './app-switch';
+
 export type SignInLink =
   | { kind: 'session'; accessToken: string; refreshToken: string }
+  | { kind: 'handoff'; tokenHash: string; venueId: string | null }
   | { kind: 'error'; message: string };
 
 export const EXPIRED_LINK_MESSAGE = 'That sign-in link has expired or was already used. Enter your email for a new one.';
@@ -15,6 +19,12 @@ export const BROKEN_LINK_MESSAGE = "That sign-in didn't work. Try again, or ente
 
 export function parseSignInLink(hash: string): SignInLink | null {
   const params = new URLSearchParams(hash.replace(/^#/, ''));
+  const handoff = params.get('handoff');
+  if (handoff !== null) {
+    if (!HANDOFF_TOKEN.test(handoff)) return { kind: 'error', message: HANDOFF_FAILED_MESSAGE };
+    const venue = params.get('venue');
+    return { kind: 'handoff', tokenHash: handoff, venueId: venue && UUID.test(venue) ? venue : null };
+  }
   const accessToken = params.get('access_token');
   const refreshToken = params.get('refresh_token');
   if (accessToken && refreshToken) return { kind: 'session', accessToken, refreshToken };
@@ -29,9 +39,9 @@ export function parseSignInLink(hash: string): SignInLink | null {
 
 const STASH_KEY = 'searwise:sign-in-link';
 
-/** True when an address's #fragment is a sign-in link (tokens or a link error). */
+/** True when an address's #fragment is a sign-in link (tokens, a switch pass, or a link error). */
 export function isSignInHash(hash: string): boolean {
-  return /(^|[#&])(access_token|refresh_token|error_code)=/.test(hash);
+  return /(^|[#&])(access_token|refresh_token|error_code|handoff)=/.test(hash);
 }
 
 /**
@@ -80,10 +90,10 @@ export function takeStashedSignInHash(): string {
 
 /** Removes sign-in tokens from any address-like text (for analytics). */
 export function scrubSignInTokens(text: string): string {
-  if (!/access_token|refresh_token|provider_token/.test(text)) return text;
+  if (!/access_token|refresh_token|provider_token|handoff/.test(text)) return text;
   return text
-    .replace(/#[^\s]*?(access_token|refresh_token|provider_token)=[^\s]*/g, '')
-    .replace(/((?:access_token|refresh_token|provider_token)=)[^&#\s]*/g, '$1[removed]');
+    .replace(/#[^\s]*?(access_token|refresh_token|provider_token|handoff)=[^\s]*/g, '')
+    .replace(/((?:access_token|refresh_token|provider_token|handoff)=)[^&#\s]*/g, '$1[removed]');
 }
 
 /** Scrubs every text value in an analytics event's properties (and $set / $set_once). */
