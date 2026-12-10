@@ -12,7 +12,7 @@ export default defineConfig({
   workers: process.env.CI ? 1 : undefined,
   reporter: [['list'], ['html', { open: 'never' }]],
   use: {
-    baseURL: process.env.BASE_URL ?? 'http://localhost:3000',
+    baseURL: process.env.BASE_URL ?? 'http://localhost:3100',
     trace: 'on-first-retry',
   },
   projects: [
@@ -20,13 +20,21 @@ export default defineConfig({
     { name: 'chromium', testIgnore: /unit\//, use: { ...devices['Desktop Chrome'] } },
     { name: 'phone', testIgnore: /unit\//, use: { ...devices['Pixel 7'] } },
   ],
+  // Tests run their own server on port 3100 against a stand-in Supabase project ("searwise-test"),
+  // so they never touch the real database and never clash with `npm run dev` on port 3000.
+  // The browser answers every Supabase call with fakes (tests/helpers.ts).
   webServer: process.env.BASE_URL
     ? undefined
     : {
-        // CI tests the production build (the workflow runs `npm run build` first); locally, the dev server.
-        command: process.env.CI ? 'npm run start' : 'npm run dev',
-        url: 'http://localhost:3000',
-        reuseExistingServer: !process.env.CI,
-        timeout: 120_000,
+        // CI tests the production build; locally, the dev server.
+        command: process.env.CI ? 'npm run build && npm run start -- -p 3100' : 'npm run dev -- -p 3100',
+        url: 'http://localhost:3100',
+        reuseExistingServer: false,
+        timeout: 180_000,
+        env: {
+          NEXT_PUBLIC_SUPABASE_URL: 'https://searwise-test.supabase.co',
+          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'test-publishable-key',
+          NEXT_DIST_DIR: '.next-test',
+        },
       },
 });

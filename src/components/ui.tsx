@@ -26,7 +26,7 @@ export function tryCost<T>(run: () => T): { value: T | null; error: string | nul
 
 export const inputClass =
   'w-full rounded-md border border-line bg-raised px-3 py-2 text-cream tabular-nums ' +
-  'placeholder:text-muted/60 focus:border-copper focus:outline-none';
+  'placeholder:text-muted/60 focus:border-copper focus:outline-none disabled:opacity-60';
 
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
@@ -44,18 +44,21 @@ export function UnitSelect({
   units = ALL_UNITS,
   label,
   testId,
+  disabled = false,
 }: {
   value: Unit;
   onChange: (u: Unit) => void;
   units?: Unit[];
   label: string;
   testId?: string;
+  disabled?: boolean;
 }) {
   return (
     <select
       aria-label={label}
       data-testid={testId}
-      className={inputClass}
+      disabled={disabled}
+      className={inputClass + ' disabled:opacity-60'}
       value={value}
       onChange={(e) => onChange(e.target.value as Unit)}
     >

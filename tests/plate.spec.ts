@@ -1,10 +1,12 @@
 import { test, expect } from '@playwright/test';
+import { openApp } from './helpers';
 
 // The example plate: salmon $5.14 + asparagus $1.59 + rice $0.19 + butter $0.30 + lemon $0.23 = $7.44.
 
 test.describe('Plate cost', () => {
   test.beforeEach(async ({ page }) => {
-    await page.goto('/');
+    // Wait for React to hydrate before clicking, or a click can be lost (Shakewise bug #6).
+    await openApp(page);
   });
 
   test('costs the example plate with no login', async ({ page }) => {

@@ -1,0 +1,22 @@
+/**
+ * Searwise analytics events. Names follow Shakewise's, so the two apps can share PostHog charts later.
+ * Until PostHog is added to Searwise, track() does nothing; screens call it now so the events are
+ * already in place when it's switched on.
+ */
+export type SignInSource = 'header' | 'save_dish' | 'ingredients';
+
+type Events = {
+  sign_in_opened: { from: SignInSource };
+  sign_in_link_requested: { from: SignInSource };
+  sign_in_code_used: { from: SignInSource };
+  signed_in: Record<string, never>;
+  ingredient_saved: { category: string; is_new: boolean; signed_in: boolean };
+  ingredient_deleted: { category: string };
+  dish_saved: { is_new: boolean; lines: number };
+  guest_items_moved: { ingredients: number; dishes: number };
+};
+
+export function track<E extends keyof Events>(event: E, props: Events[E]): void {
+  void event;
+  void props;
+}

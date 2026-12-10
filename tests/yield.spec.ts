@@ -1,10 +1,12 @@
 import { test, expect } from '@playwright/test';
+import { openApp } from './helpers';
 
 // Example: $180 for a 12 lb tenderloin, 3 lb trim, 1.5 lb cooking loss, 8 oz portions.
 
 test.describe('Yield test', () => {
   test.beforeEach(async ({ page }) => {
-    await page.goto('/');
+    // Wait for React to hydrate before clicking, or a click can be lost (Shakewise bug #6).
+    await openApp(page);
     await page.getByRole('tab', { name: 'Yield test' }).click();
   });
 

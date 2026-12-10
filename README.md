@@ -8,15 +8,41 @@ The free calculator costs any dish from what you pay for each ingredient, takes 
 
 Built and tested by [Steven Sorrentini](https://github.com/stevesorrentini-droid): QA and test automation, with a background running hospitality operations.
 
-## What's in v0.1
+## What it does
 
-| Area | Where | Status |
+| Feature | Where | Status |
 | --- | --- | --- |
-| Costing engine: units, yield and trim, recipes, nested sub-recipes, pricing, menu engineering | `src/lib/costing.ts` | Done, 31 unit tests |
+| Costing engine: units, yield and trim, recipes, nested sub-recipes, pricing, menu engineering | `src/lib/costing.ts` | Done |
 | Plate cost calculator (free, no login) | `src/components/PlateCalculator.tsx` | Done |
 | Yield test calculator (free, no login) | `src/components/YieldCalculator.tsx` | Done |
-| Sub-recipe screens, menu check-up screen | — | Engine ready, screens next |
-| Sign-in, saving, payments, analytics | — | Planned |
+| **Sign in with an email link or code** (ported from Shakewise) | `src/components/AuthProvider.tsx`, `SignInForm.tsx` | Done |
+| **One login with Shakewise**: same accounts and venues; each venue has its bar (Shakewise) and its kitchen (Searwise) | `src/lib/venues.ts` | Done |
+| **Ingredient price list**: what you buy, by the pack, with its yield and par | `src/components/IngredientsView.tsx` | Done |
+| **Dishes follow the price list**: a line picked from the list reprices when its price changes | `src/lib/dishes.ts` | Done |
+| **Saved dishes**, opened again on any device | `src/components/KitchenProvider.tsx` | Done |
+| **Guest work moves in**: ingredients and dishes made before signing in move into the venue, still linked | `src/components/KitchenProvider.tsx` | Done |
+| Sub-recipe screens, menu check-up | — | Next (phase 2) |
+| Invoice scanning | — | Phase 3 |
+| Inventory | — | Phase 4 |
+
+## Database
+
+Searwise shares Shakewise's Supabase project. Its migrations only **add** `food_` tables and never change a Shakewise table. They reuse Shakewise's `venues` table and `my_venue()` check, so an account can only see and write its own venues' rows.
+
+| File | What it adds |
+| --- | --- |
+| `supabase/001_food_ingredients_and_dishes.sql` | `food_ingredients`, `food_dishes`, with row-level security |
+
+Run each file once in Supabase (SQL Editor → New query → paste → Run) before the code that uses it goes live. Each is safe to run twice.
+
+For local development, put the same two public keys Shakewise uses in `.env.local`:
+
+```
+NEXT_PUBLIC_SUPABASE_URL=...
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=...
+```
+
+Without them the calculators still work and the sign-in button is hidden.
 
 ## How it's tested
 
@@ -24,9 +50,10 @@ The costing math decides real menu prices, so it is tested first and hardest.
 
 | Layer | What it checks | Tool | Count |
 | --- | --- | --- | --- |
-| Unit | Every costing function against answers worked out by hand: unit conversions, yield %, sub-recipes that nest, loops that must be refused, rounding of suggested prices, menu engineering groups | Playwright test runner, no browser | 31 |
-| End-to-end, desktop | A cook's real flows: the example plate, changing a yield, building a plate from blank, adding and removing ingredients, errors shown in plain words | Playwright, Chromium | 11 |
-| End-to-end, phone | The same flows on a phone-sized screen (Pixel 7) | Playwright, Chromium | 11 |
+| Unit | Every costing function against answers worked out by hand: unit conversions, yield %, sub-recipes that nest, loops that must be refused, rounding of suggested prices, menu engineering groups. Price-list rules (the same ones the database enforces), dishes linked to the price list repricing, and falling back when an ingredient is deleted | Playwright test runner, no browser | 41 |
+| End-to-end, desktop | A cook's real flows: the example plate, changing a yield, building a plate from blank, signing in with the emailed code, building a price list as a guest, adding, editing and removing ingredients signed in, a dish repricing when an ingredient's price changes, saving and reopening dishes, guest work moving into the account | Playwright, Chromium | 20 |
+| End-to-end, phone | The same flows on a phone-sized screen (Pixel 7) | Playwright, Chromium | 20 |
+| Database rules | Runs the migration twice on a local Postgres and acts as two signed-in users: nobody sees or changes another account's ingredients or dishes, nobody writes into someone else's venue, impossible values (a 150% yield, a made-up unit) are refused, signed-out visitors get nothing | `supabase/tests/food_access.sql` | 1 script |
 | Static | Lint and the TypeScript check in the production build | ESLint, TypeScript | — |
 
 Testing choices:
@@ -34,6 +61,9 @@ Testing choices:
 - **Known answers, not snapshots.** Each expected number is worked out in the test's comments (e.g. $85 for 10 lb of salmon at 62% yield is $13.71 per usable lb, so a 6 oz portion is $5.14). A changed answer means a wrong price on a real menu.
 - **Errors are tested as behavior.** Weight-to-volume conversions, losses larger than the purchase, and sub-recipes that use themselves must show a clear message instead of a wrong number.
 - **Stable selectors.** Screen tests find elements by `data-testid` and accessible roles, not CSS classes, so a restyle doesn't break them.
+- **Signed-in flows without a real inbox or database.** The test server runs against a stand-in Supabase project, and every call is answered in the browser with fakes (`tests/helpers.ts`, ported from Shakewise). Tests check what would have been sent, e.g. that a new ingredient goes to the open venue. The real database rules are tested separately on Postgres.
+- **Tests run beside the dev server.** Tests start their own server on port 3100 with their own build folder, so `npm run dev` can keep running.
+- **Wait for the page before clicking.** Adding the Ingredients tab made the page a little slower to become interactive, and two phone tests started clicking a tab before React was listening. Same lesson as Shakewise: every test waits for `data-hydrated="true"` first. Caught by running the suite three times from a cold start before shipping.
 - **CI on every push.** GitHub Actions runs lint, the production build, unit tests, then the end-to-end tests against the production build. A failed run uploads the Playwright report.
 
 ## Run it
