@@ -1,0 +1,439 @@
+'use client';
+
+import { useRef, useState } from 'react';
+import { track } from '@/lib/analytics';
+import { formatMoney, formatPct, UNIT_LABELS, type Unit } from '@/lib/costing';
+import { CATEGORIES, CATEGORY_LABELS, type Ingredient } from '@/lib/ingredients';
+import {
+  findMatch,
+  lineProblem,
+  matchCandidate,
+  MAX_INVOICE_BYTES,
+  priceChange,
+  pricePer,
+  summaryText,
+  toIngredientInput,
+  unitPriceText,
+  type InvoiceLine,
+  type InvoiceRead,
+  type LineCategory,
+  type SaveSummary,
+} from '@/lib/invoice';
+import { parseAmount } from '@/lib/parse';
+import { applyUpdates, priceRiseReport, type PriceAlertReport } from '@/lib/price-alerts';
+import { SAMPLE_BEFORE, SAMPLE_DISHES, sampleRead } from '@/lib/sample-invoice';
+import { useAuth } from './AuthProvider';
+import { useKitchen } from './KitchenProvider';
+import { ErrorText, UnitSelect, inputClass } from './ui';
+
+type Step =
+  | { kind: 'closed' }
+  | { kind: 'pick'; error?: string }
+  | { kind: 'reading' }
+  | { kind: 'review'; vendor: string; invoiceDate: string; sample: boolean; error?: string }
+  | { kind: 'done'; summary: SaveSummary; report: PriceAlertReport; sample: boolean };
+
+const field = inputClass.replace('w-full ', '') + ' w-full min-w-0 py-1.5 text-sm';
+
+const CATEGORY_OPTIONS: { value: LineCategory; label: string }[] = [
+  ...CATEGORIES.map((c) => ({ value: c as LineCategory, label: CATEGORY_LABELS[c] })),
+  { value: 'non_food', label: 'Not food (skip)' },
+];
+
+const signed = (n: number) => `${n >= 0 ? '+' : '−'}${Math.round(Math.abs(n) * 100)}%`;
+
+/** Photos are shrunk in the browser (max 2400 px, JPEG) so they upload fast and fit the 4 MB limit. */
+async function prepareFile(file: File): Promise<{ blob: Blob; name: string } | { error: string }> {
+  if (file.type === 'application/pdf') {
+    return file.size > MAX_INVOICE_BYTES ? { error: 'That PDF is over 4 MB. Try a smaller one, or a photo of each page.' } : { blob: file, name: file.name };
+  }
+  if (!file.type.startsWith('image/')) return { error: 'Use a photo (JPG or PNG) or a PDF.' };
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, 2400 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+    if (!blob) throw new Error('no blob');
+    if (blob.size > MAX_INVOICE_BYTES) return { error: 'That photo is too large. Try again a little further away.' };
+    return { blob, name: 'invoice.jpg' };
+  } catch {
+    return { error: "That photo format can't be opened here. Try a JPG or PNG, or the PDF." };
+  }
+}
+
+/** A number field that keeps what you type ("3.") while passing the parsed value up. */
+function NumberField({ value, onValue, label, testId }: { value: number | null; onValue: (n: number | null) => void; label: string; testId: string }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <input
+      className={field}
+      inputMode="decimal"
+      aria-label={label}
+      value={draft ?? (value === null ? '' : String(value))}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        onValue(parseAmount(e.target.value));
+      }}
+      onBlur={() => setDraft(null)}
+      data-testid={testId}
+    />
+  );
+}
+
+/** What saving this line will do to your list, in words, with a way to change it. */
+function MatchText({ line, list, onMatch }: { line: InvoiceLine; list: Ingredient[]; onMatch: (id: string | null | undefined) => void }) {
+  if (line.category === 'non_food') return null;
+  const match = findMatch(line, list);
+  const candidate = matchCandidate(line, list);
+  const button = 'ml-2 text-copper underline';
+  if (match) {
+    const change = priceChange(line, match);
+    const now = pricePer(line, match.pack_unit);
+    return (
+      <p className="text-sm text-muted" data-testid="invoice-line-match">
+        Updates your <span className="text-cream">{match.name}</span>: {unitPriceText(match)}
+        {now !== null && ` → ${formatMoney(now)} / ${UNIT_LABELS[match.pack_unit]}`}
+        {change !== null && Math.abs(change) >= 0.005 && (
+          <span className={change > 0 ? 'text-bad' : 'text-good'}> ({signed(change)})</span>
+        )}
+        <button type="button" className={button} onClick={() => onMatch(null)} data-testid="invoice-line-unmatch">
+          It&apos;s a different item
+        </button>
+      </p>
+    );
+  }
+  if (candidate) {
+    const change = priceChange(line, candidate.item);
+    return (
+      <p className="text-sm text-muted" data-testid="invoice-line-match">
+        New ingredient.{' '}
+        {line.matchId === null
+          ? `Not your ${candidate.item.name}.`
+          : `Looks like your ${candidate.item.name}${change !== null ? `, but ${signed(change)} on price` : ''}, so it won't be overwritten.`}
+        <button type="button" className={button} onClick={() => onMatch(candidate.item.id)} data-testid="invoice-line-use-match">
+          It&apos;s my {candidate.item.name}
+        </button>
+      </p>
+    );
+  }
+  return (
+    <p className="text-sm text-muted" data-testid="invoice-line-match">
+      New ingredient.
+    </p>
+  );
+}
+
+/**
+ * Scan a food distributor invoice (photo or PDF). The AI reads every line, you check each one,
+ * and only then are prices saved to the ingredient list. Ported from Shakewise.
+ */
+export default function InvoiceScanner() {
+  const { session, enabled, openSignIn } = useAuth();
+  const { ingredients, dishes, saveIngredient } = useKitchen();
+  const [step, setStep] = useState<Step>({ kind: 'closed' });
+  const [lines, setLines] = useState<InvoiceLine[]>([]);
+  const [lineErrors, setLineErrors] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  const sample = (step.kind === 'review' || step.kind === 'done') && step.sample;
+  const list = sample ? SAMPLE_BEFORE : ingredients;
+  const update = (id: string, patch: Partial<InvoiceLine>) => {
+    setLines((ls) => ls.map((l) => (l.id === id ? { ...l, ...patch } : l)));
+    setLineErrors((e) => {
+      if (!e[id]) return e;
+      const next = { ...e };
+      delete next[id];
+      return next;
+    });
+  };
+
+  function showRead(read: InvoiceRead, isSample: boolean) {
+    setLines(read.lines);
+    setLineErrors({});
+    setStep({ kind: 'review', vendor: read.vendor, invoiceDate: read.invoiceDate, sample: isSample });
+  }
+
+  function openSample() {
+    track('invoice_sample_opened', {});
+    showRead(sampleRead(), true);
+  }
+
+  async function read(file: File) {
+    track('invoice_scan_started', { kind: file.type === 'application/pdf' ? 'pdf' : 'photo' });
+    const prepared = await prepareFile(file);
+    if ('error' in prepared) return setStep({ kind: 'pick', error: prepared.error });
+    setStep({ kind: 'reading' });
+    const form = new FormData();
+    form.append('file', prepared.blob, prepared.name);
+    let res: Response;
+    try {
+      res = await fetch('/api/invoices/read', { method: 'POST', body: form, headers: { Authorization: `Bearer ${session?.access_token ?? ''}` } });
+    } catch {
+      return setStep({ kind: 'pick', error: 'Lost the connection while reading. Check your signal and try again.' });
+    }
+    const body = (await res.json().catch(() => null)) as (InvoiceRead & { error?: string }) | null;
+    if (!res.ok || !body || !Array.isArray(body.lines)) {
+      return setStep({ kind: 'pick', error: body?.error ?? "Couldn't read that invoice. Try again." });
+    }
+    if (body.lines.length === 0) return setStep({ kind: 'pick', error: 'No products found on that invoice. Try a clearer photo or the PDF.' });
+    showRead(body, false);
+  }
+
+  async function save() {
+    if (step.kind !== 'review') return;
+    const ticked = lines.filter((l) => l.include);
+    if (ticked.length === 0) return setStep({ ...step, error: 'Tick at least one line to save.' });
+    const problems: Record<string, string> = {};
+    for (const l of ticked) {
+      const p = lineProblem(l, list);
+      if (p) problems[l.id] = p;
+    }
+    // Two ticked lines updating the same ingredient: the second would silently win.
+    const seen = new Map<string, string>();
+    for (const l of ticked) {
+      const m = findMatch(l, list);
+      if (!m) continue;
+      if (seen.has(m.id)) problems[l.id] = `Line "${seen.get(m.id)}" also updates your ${m.name}. Untick one.`;
+      else seen.set(m.id, l.name);
+    }
+    if (Object.keys(problems).length) {
+      setLineErrors(problems);
+      return setStep({ ...step, error: 'Fix the lines marked below, or untick them.' });
+    }
+
+    setSaving(true);
+    const saved: Ingredient[] = [];
+    const summary: SaveSummary = { added: 0, updated: 0, failed: 0 };
+    const failed: Record<string, string> = {};
+    for (const [n, l] of ticked.entries()) {
+      const match = findMatch(l, list);
+      const input = toIngredientInput(l, match);
+      if (step.sample) {
+        // The sample saves nothing: it only shows what saving would change.
+        saved.push({ ...input, id: match?.id ?? `sample-new-${n}` } as Ingredient);
+        summary[match ? 'updated' : 'added']++;
+        continue;
+      }
+      try {
+        saved.push(await saveIngredient(input));
+        summary[match ? 'updated' : 'added']++;
+      } catch (e) {
+        summary.failed++;
+        failed[l.id] = e instanceof Error ? e.message : "Couldn't save. Try again.";
+      }
+    }
+    setSaving(false);
+    const before = step.sample ? SAMPLE_BEFORE : ingredients;
+    const report = priceRiseReport(before, applyUpdates(before, saved), step.sample ? SAMPLE_DISHES : dishes);
+    if (!step.sample) {
+      track('invoice_saved', { ...summary, rises: report.rises.length, dishes_over: report.dishes.filter((d) => d.nowOver).length });
+    }
+    if (summary.failed) {
+      // Keep the lines that didn't save on screen, with why, so they can be fixed and saved again.
+      setLines((ls) => ls.filter((l) => failed[l.id]));
+      setLineErrors(failed);
+      return setStep({ ...step, error: summaryText(summary) });
+    }
+    setStep({ kind: 'done', summary, report, sample: step.sample });
+  }
+
+  const close = () => {
+    setStep({ kind: 'closed' });
+    setLines([]);
+  };
+
+  if (step.kind === 'closed') {
+    return (
+      <section aria-label="Scan an invoice" className="flex flex-col gap-3 rounded-xl border border-copper/40 bg-copper/5 p-5 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 className="font-serif text-2xl text-cream">Scan an invoice</h2>
+          <p className="text-sm text-muted">Photo or PDF from Sysco, US Foods or any vendor. You check every line before a price is saved.</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => setStep({ kind: 'pick' })} className="min-h-11 rounded-md bg-copper px-4 text-sm font-medium text-ink" data-testid="invoice-open">
+            Scan an invoice
+          </button>
+          <button type="button" onClick={openSample} className="min-h-11 rounded-md border border-line px-4 text-sm text-muted hover:border-copper hover:text-cream" data-testid="invoice-sample">
+            Try a sample invoice
+          </button>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section aria-label="Scan an invoice" className="flex flex-col gap-4 rounded-xl border border-copper/40 bg-panel p-5" data-testid="invoice-panel">
+      <div className="flex items-start justify-between gap-3">
+        <h2 className="font-serif text-2xl text-cream">Scan an invoice</h2>
+        <button type="button" onClick={close} disabled={saving} className="min-h-11 px-2 text-sm text-muted underline" data-testid="invoice-close">
+          Close
+        </button>
+      </div>
+
+      {step.kind === 'pick' &&
+        (!session ? (
+          <div className="flex flex-col gap-3" data-testid="invoice-sign-in">
+            <p className="text-sm text-cream">Sign in to scan your invoices. Reading one takes AI time, so it&apos;s tied to your account.</p>
+            <div className="flex flex-wrap gap-2">
+              {enabled && (
+                <button type="button" onClick={() => openSignIn('invoice')} className="min-h-11 rounded-md bg-copper px-4 text-sm font-medium text-ink">
+                  Sign in
+                </button>
+              )}
+              <button type="button" onClick={openSample} className="min-h-11 rounded-md border border-line px-4 text-sm text-muted hover:text-cream">
+                Try a sample invoice
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-3">
+            <p className="text-sm text-muted">A clear, flat photo works, or the PDF your vendor emails. Up to 4 MB.</p>
+            <input
+              ref={fileInput}
+              type="file"
+              accept="image/jpeg,image/png,image/webp,application/pdf"
+              className="text-sm text-muted file:mr-3 file:min-h-11 file:rounded-md file:border-0 file:bg-copper file:px-4 file:text-ink"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (f) void read(f);
+              }}
+              data-testid="invoice-file"
+            />
+            {step.error && <ErrorText testId="invoice-error">{step.error}</ErrorText>}
+          </div>
+        ))}
+
+      {step.kind === 'reading' && (
+        <p className="text-sm text-cream" role="status" data-testid="invoice-reading">
+          Reading your invoice… This usually takes 10 to 30 seconds.
+        </p>
+      )}
+
+      {step.kind === 'review' && (
+        <div className="flex flex-col gap-4">
+          {step.sample && (
+            <p className="rounded-lg border border-copper/40 bg-copper/10 px-4 py-3 text-sm text-cream" data-testid="invoice-sample-banner">
+              This is what a scan gives you, from a sample invoice for a demo kitchen. Change anything you like: nothing is saved.
+            </p>
+          )}
+          <p className="text-sm text-muted" data-testid="invoice-review">
+            {[step.vendor || 'Invoice', step.invoiceDate, `${lines.length} line${lines.length === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}
+          </p>
+          <ul className="flex flex-col gap-3">
+            {lines.map((l) => (
+              <li key={l.id} className={'flex flex-col gap-2 rounded-lg border p-3 ' + (l.include ? 'border-line' : 'border-line/50 opacity-80')} data-testid="invoice-line">
+                <div className="flex items-start gap-3">
+                  <input
+                    type="checkbox"
+                    className="mt-3 size-5 accent-copper"
+                    checked={l.include}
+                    onChange={(e) => update(l.id, { include: e.target.checked })}
+                    aria-label={`Save ${l.name}`}
+                    data-testid="invoice-line-include"
+                  />
+                  <div className="grid flex-1 grid-cols-2 gap-2 sm:grid-cols-6">
+                    <input className={field + ' col-span-2'} aria-label="Ingredient" value={l.name} onChange={(e) => update(l.id, { name: e.target.value })} data-testid="invoice-line-name" />
+                    <select
+                      className={field + ' col-span-2 sm:col-span-1'}
+                      aria-label="Category"
+                      value={l.category}
+                      onChange={(e) => update(l.id, { category: e.target.value as LineCategory })}
+                      data-testid="invoice-line-category"
+                    >
+                      {CATEGORY_OPTIONS.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                    <NumberField value={l.price} onValue={(price) => update(l.id, { price })} label={l.catch_weight ? 'Price per lb ($)' : 'Price per pack ($)'} testId="invoice-line-price" />
+                    <NumberField value={l.pack_size} onValue={(pack_size) => update(l.id, { pack_size })} label="Pack size" testId="invoice-line-pack" />
+                    <UnitSelect label="Pack unit" value={(l.pack_unit ?? 'lb') as Unit} onChange={(u) => update(l.id, { pack_unit: u })} testId="invoice-line-unit" />
+                  </div>
+                </div>
+                <div className="flex flex-col gap-1 pl-8">
+                  <p className="text-xs text-muted">
+                    {l.pack_text ? `Printed: ${l.pack_text}` : 'No pack printed'}
+                    {l.quantity !== null ? ` · received ${l.quantity}${l.catch_weight ? ' lb' : ''}` : ''}
+                    {l.price !== null && l.pack_unit && l.pack_size ? ` · ${unitPriceText(l)}` : ''}
+                  </p>
+                  <MatchText line={l} list={list} onMatch={(matchId) => update(l.id, { matchId })} />
+                  {l.note && (
+                    <p className="text-xs text-copper" data-testid="invoice-line-note">
+                      {l.note}
+                    </p>
+                  )}
+                  {lineErrors[l.id] && <ErrorText testId="invoice-line-problem">{lineErrors[l.id]}</ErrorText>}
+                </div>
+              </li>
+            ))}
+          </ul>
+          {step.error && <ErrorText testId="invoice-save-error">{step.error}</ErrorText>}
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => void save()} disabled={saving} className="min-h-11 rounded-md bg-copper px-4 text-sm font-medium text-ink disabled:opacity-60" data-testid="invoice-save">
+              {saving ? 'Saving…' : step.sample ? 'See what it changes' : `Save ${lines.filter((l) => l.include).length} to my ingredients`}
+            </button>
+            <button type="button" onClick={() => setStep({ kind: 'pick' })} disabled={saving} className="min-h-11 rounded-md border border-line px-4 text-sm text-muted">
+              {step.sample ? 'Scan your own invoice' : 'Scan a different invoice'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {step.kind === 'done' && (
+        <div className="flex flex-col gap-4">
+          <p className="text-sm text-good" role="status" data-testid="invoice-summary">
+            {step.sample ? 'Sample only: nothing was saved. ' : ''}
+            {summaryText(step.summary).replace('Saved', step.sample ? 'Would save' : 'Saved')}
+          </p>
+          {step.report.rises.length > 0 && (
+            <div>
+              <h3 className="text-xs uppercase tracking-wider text-copper">Prices that went up</h3>
+              <ul className="mt-2 flex flex-col gap-1 text-sm">
+                {step.report.rises.map((r) => (
+                  <li key={r.name} className="text-cream" data-testid="invoice-rise">
+                    {r.name}: {formatMoney(r.before)} → {formatMoney(r.after)} / {r.unit} <span className="text-bad">({signed(r.change)})</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {step.report.dishes.length > 0 && (
+            <div>
+              <h3 className="text-xs uppercase tracking-wider text-copper">Dishes this moves</h3>
+              <ul className="mt-2 flex flex-col gap-1 text-sm">
+                {step.report.dishes.map((d) => (
+                  <li key={d.name} className="text-cream" data-testid="invoice-dish">
+                    {d.name}: {formatPct(d.beforePct)} → {formatPct(d.afterPct)}
+                    {d.nowOver && <span className="text-bad"> Now over target. Price it at {formatMoney(d.suggested)}.</span>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {step.report.rises.length === 0 && step.report.dishes.length === 0 && (
+            <p className="text-sm text-muted" data-testid="invoice-no-rises">
+              No price went up enough to move a dish.
+            </p>
+          )}
+          {step.summary.added > 0 && (
+            <p className="text-sm text-muted">New ingredients start at 100% yield. Set each one&apos;s trim and cooking yield below so its cost is real.</p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => setStep({ kind: 'pick' })} className="min-h-11 rounded-md bg-copper px-4 text-sm font-medium text-ink" data-testid="invoice-again">
+              {step.sample ? 'Scan your own invoice' : 'Scan another'}
+            </button>
+            <button type="button" onClick={close} className="min-h-11 rounded-md border border-line px-4 text-sm text-muted">
+              Done
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

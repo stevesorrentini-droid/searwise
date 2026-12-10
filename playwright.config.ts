@@ -35,6 +35,10 @@ export default defineConfig({
           NEXT_PUBLIC_SUPABASE_URL: 'https://searwise-test.supabase.co',
           NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'test-publishable-key',
           NEXT_DIST_DIR: '.next-test',
+          // Stand-ins so the invoice route gets past its setup check; no test ever reaches the AI
+          // or the real database (the API test stops at "sign in first").
+          ANTHROPIC_API_KEY: 'test-not-a-real-key',
+          SUPABASE_SECRET_KEY: 'test-not-a-real-key',
         },
       },
 });
