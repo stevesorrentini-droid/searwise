@@ -1,0 +1,43 @@
+@import "tailwindcss";
+
+/*
+ * Searwise look: Shakewise's sister. Same near-black and cream, same serif,
+ * with copper in place of brass.
+ */
+@theme {
+  --color-ink: #0e0d0c;
+  --color-panel: #181614;
+  --color-raised: #221f1c;
+  --color-line: #36302a;
+  --color-cream: #f2ebdd;
+  --color-muted: #a59c8b;
+  --color-copper: #c27c3e;
+  --color-good: #8fae84;
+  --color-bad: #d9806f;
+
+  --font-serif: var(--font-cormorant), Georgia, serif;
+  --font-sans: var(--font-geist-sans), system-ui, sans-serif;
+}
+
+html {
+  color-scheme: dark;
+}
+
+body {
+  background: var(--color-ink);
+  color: var(--color-cream);
+  font-family: var(--font-sans);
+}
+
+/* iPhone Safari zooms in on fields under 16px; keep every field at 16px on touch screens. */
+@media (pointer: coarse) {
+  input,
+  select {
+    font-size: 16px;
+  }
+}
+
+select option {
+  background: var(--color-raised);
+  color: var(--color-cream);
+}
