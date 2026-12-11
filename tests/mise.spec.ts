@@ -136,6 +136,17 @@ test.describe('Mise', () => {
     await expect(page.getByTestId('mise-mic-error')).toHaveCount(0);
   });
 
+  test('?micdebug=1 shows each step the mic goes through', async ({ page }) => {
+    await fakeMicrophone(page, [['order lemons']]);
+    await openApp(page, '/?micdebug=1');
+    await page.getByRole('tab', { name: 'Mise' }).click();
+    await expect(page.getByTestId('mise-debug')).toContainText('Mic check · speech-to-text found');
+    await page.getByTestId('mise-mic').click();
+    await expect(page.getByTestId('mise-debug')).toContainText('tap: start');
+    await expect(page.getByTestId('mise-debug')).toContainText('start() ok');
+    await expect(page.getByTestId('mise-debug')).toContainText('"order lemons"');
+  });
+
   test('typed notes; check off, flip, edit, filter, copy and clear', async ({ page, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     await openMise(page);

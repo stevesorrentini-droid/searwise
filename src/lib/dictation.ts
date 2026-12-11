@@ -17,6 +17,10 @@ export interface Recognition {
   abort?: () => void;
   onresult: ((e: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null;
   onend: (() => void) | null;
+  onstart?: (() => void) | null;
+  onaudiostart?: (() => void) | null;
+  onspeechstart?: (() => void) | null;
+  onnomatch?: (() => void) | null;
   onerror: ((e: { error: string }) => void) | null;
 }
 export type RecognitionClass = new () => Recognition;
@@ -36,6 +40,8 @@ export interface DictationEvents {
   pause: () => void;
   /** Listening is over. A problem says why, if it stopped by itself. */
   ended: (problem?: DictationProblem) => void;
+  /** Every step, in plain words, for finding out what a phone's mic is doing (?micdebug=1). */
+  debug?: (step: string) => void;
 }
 
 export class Dictation {
@@ -68,7 +74,13 @@ export class Dictation {
     r.continuous = true;
     r.interimResults = true;
     r.lang = (typeof navigator !== 'undefined' && navigator.language) || 'en-US';
+    const log = (step: string) => this.ev.debug?.(step);
+    r.onstart = () => log('started');
+    r.onaudiostart = () => log('hearing audio');
+    r.onspeechstart = () => log('hearing speech');
+    r.onnomatch = () => log('no match');
     r.onresult = (e) => {
+      log(`result: ${e.results.length} result(s), from ${e.resultIndex}, last ${e.results[e.results.length - 1]?.isFinal ? 'final' : 'pending'}, "${(e.results[e.results.length - 1]?.[0]?.transcript ?? '').slice(0, 40)}"${this.live ? '' : ' (ignored)'}`);
       if (!this.live) return;
       // Every result of this stretch, each time: Chrome and Safari report them differently.
       let settled = '';
@@ -84,15 +96,21 @@ export class Dictation {
       this.ev.words(settled, pending);
     };
     r.onerror = (e) => {
+      log(`error: ${e.error}${(e as { message?: string }).message ? ` (${(e as { message?: string }).message})` : ''}`);
       this.lastError = e.error;
     };
-    r.onend = () => this.onEnd();
+    r.onend = () => {
+      log('ended');
+      this.onEnd();
+    };
+    log(`made a recognizer (${typeof this.SR === 'function' ? this.SR.name || 'unnamed' : '?'}), lang ${r.lang}`);
     this.r = r;
     return r;
   }
 
   /** Call this right inside the tap. False if the browser wouldn't start listening. */
   start(): boolean {
+    this.ev.debug?.(`tap: start (running ${this.running}, stopping ${this.stopping})`);
     this.want = true;
     this.live = true;
     this.quickEnds = 0;
@@ -107,6 +125,7 @@ export class Dictation {
 
   /** Stop listening, keeping the last words (they arrive, then `ended`). */
   stop(): void {
+    this.ev.debug?.('tap: stop');
     this.want = false;
     this.startWhenEnded = false;
     if (!this.running) {
@@ -125,6 +144,7 @@ export class Dictation {
 
   /** Stop at once and ignore anything more this take hears (saved, cleared, or typed over). */
   drop(): void {
+    this.ev.debug?.('drop');
     this.want = false;
     this.live = false;
     this.startWhenEnded = false;
@@ -150,10 +170,12 @@ export class Dictation {
     this.startedAt = Date.now();
     try {
       r.start();
+      this.ev.debug?.(`start() ok${auto ? ' (after a pause)' : ''}`);
       this.running = true;
       this.stopping = false;
       return true;
-    } catch {
+    } catch (e) {
+      this.ev.debug?.(`start() threw: ${e instanceof Error ? `${e.name}: ${e.message}` : String(e)}`);
       this.running = false;
       return false;
     }

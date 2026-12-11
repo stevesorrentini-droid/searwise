@@ -67,6 +67,26 @@ export default function MiseView() {
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   const [copied, setCopied] = useState(false);
   const canListen = useSyncExternalStore(noSubscription, () => speechRecognition() !== null, () => false);
+  // ?micdebug=1: show every step the mic goes through, and send it to the server logs (test links only).
+  const micDebug = useSyncExternalStore(
+    noSubscription,
+    () => new URLSearchParams(window.location.search).has('micdebug'),
+    () => false,
+  );
+  const [debugLines, setDebugLines] = useState<string[]>([]);
+  const debugStart = useRef(0);
+  function debug(step: string) {
+    if (!micDebug) return;
+    if (!debugStart.current) debugStart.current = Date.now();
+    const line = `${((Date.now() - debugStart.current) / 1000).toFixed(2)}s ${step}`;
+    setDebugLines((l) => [...l.slice(-39), line]);
+    try {
+      navigator.sendBeacon('/api/mise/debug', JSON.stringify({ line, ua: navigator.userAgent }));
+    } catch {
+      // Best effort.
+    }
+  }
+
   /** One for the page, used for every take (see lib/dictation.ts). */
   const dictation = useRef<Dictation | null>(null);
   /** What was in the box when this stretch of listening started; new words go after it. */
@@ -159,6 +179,7 @@ export default function MiseView() {
         setInterim(pending);
       },
       pause: keepHeard,
+      debug,
       ended: (problem?: DictationProblem) => {
         keepHeard();
         setListening(false);
@@ -176,7 +197,10 @@ export default function MiseView() {
   /** Runs right inside the tap: iPhone Safari only turns the mic on then. */
   function startListening() {
     const d = dictator();
-    if (!d) return;
+    if (!d) {
+      debug('tap: no speech recognition in this browser');
+      return;
+    }
     setMicError('');
     base.current = draftRef.current;
     if (d.start()) {
@@ -294,6 +318,11 @@ export default function MiseView() {
           <p className="text-sm text-red-300" data-testid="mise-mic-error">
             {micError}
           </p>
+        )}
+        {micDebug && (
+          <pre className="max-h-60 overflow-auto whitespace-pre-wrap rounded-md border border-line bg-ink p-2 text-[11px] leading-snug text-muted" data-testid="mise-debug">
+            {`Mic check · ${canListen ? 'speech-to-text found' : 'no speech-to-text'}\n${debugLines.join('\n') || 'Tap the mic.'}`}
+          </pre>
         )}
         <label className="sr-only" htmlFor="mise-draft">
           Note
