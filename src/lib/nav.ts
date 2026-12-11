@@ -5,7 +5,7 @@
 const OPEN_TAB = 'searwise:open-tab';
 const OPEN_IMPORT = 'searwise:open-inventory-import';
 
-export type TabId = 'plate' | 'ingredients' | 'menu' | 'matrix' | 'inventory' | 'yield';
+export type TabId = 'plate' | 'ingredients' | 'menu' | 'matrix' | 'inventory' | 'yield' | 'mise';
 
 export function openTab(tab: TabId): void {
   window.dispatchEvent(new CustomEvent<TabId>(OPEN_TAB, { detail: tab }));
