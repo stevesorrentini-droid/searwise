@@ -17,7 +17,7 @@ import {
   type Note,
   type NoteKind,
 } from '@/lib/notes';
-import { Dictation, speechRecognition, type DictationProblem } from '@/lib/dictation';
+import { Dictation, isAppleWebKit, speechRecognition, type DictationProblem } from '@/lib/dictation';
 import { useAuth } from './AuthProvider';
 import { useVenue } from './VenueProvider';
 
@@ -67,6 +67,8 @@ export default function MiseView() {
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   const [copied, setCopied] = useState(false);
   const canListen = useSyncExternalStore(noSubscription, () => speechRecognition() !== null, () => false);
+  // On iPhone (and Safari) each tap takes one stretch of speech; elsewhere it listens until stopped.
+  const apple = useSyncExternalStore(noSubscription, () => isAppleWebKit(navigator.userAgent, navigator.maxTouchPoints), () => false);
   // ?micdebug=1: show every step the mic goes through, and send it to the server logs (test links only).
   const micDebug = useSyncExternalStore(
     noSubscription,
@@ -173,6 +175,7 @@ export default function MiseView() {
     if (dictation.current) return dictation.current;
     const SR = speechRecognition();
     if (!SR) return null;
+    const appleDevice = isAppleWebKit(navigator.userAgent, navigator.maxTouchPoints);
     dictation.current = new Dictation(SR, {
       words: (settled, pending) => {
         putDraft(joined(base.current, settled));
@@ -184,13 +187,16 @@ export default function MiseView() {
         keepHeard();
         setListening(false);
         if (problem) track('mise_mic_problem', { problem });
+        const appleTip = appleDevice ? ' On iPhone, check Settings → General → Keyboard → Enable Dictation is on, and allow the microphone for this site.' : '';
         if (problem === 'blocked') {
-          setMicError('The microphone is blocked for this site. Allow it in your browser settings, or tap the mic on your keyboard and talk into the box.');
+          setMicError(`The microphone isn't allowed here.${appleTip || ' Allow it in your browser settings.'} Or tap the box and use the mic on your keyboard.`);
+        } else if (problem === 'no-mic') {
+          setMicError(`The mic didn't come on.${appleTip} Or tap the box and use the mic on your keyboard.`);
         } else if (problem) {
-          setMicError("The mic stopped. Tap it again, or use your keyboard's mic in the box.");
+          setMicError("The mic stopped. Tap it again, or tap the box and use the mic on your keyboard.");
         }
       },
-    });
+    }, { continuous: !appleDevice });
     return dictation.current;
   }
 
@@ -311,7 +317,13 @@ export default function MiseView() {
             </button>
           )}
           <p className="text-sm text-muted" data-testid="mise-status">
-            {listening ? 'Listening… tap to stop.' : canListen ? 'Tap the mic and talk, or type below.' : "Type below, or use your keyboard's mic."}
+            {listening
+              ? apple
+                ? 'Listening… it stops when you pause. Tap the mic again to add more.'
+                : 'Listening… tap to stop.'
+              : canListen
+                ? 'Tap the mic and talk, or type below.'
+                : "Type below, or use your keyboard's mic."}
           </p>
         </div>
         {micError && (

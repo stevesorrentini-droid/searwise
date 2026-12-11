@@ -1,77 +1,92 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mockTable, openApp, signInAs, TEST_VENUE } from './helpers';
 
+type MicModel = 'chrome' | 'iphone' | 'dead';
+
 /**
- * A stand-in for the phone's speech-to-text that behaves like iPhone Safari:
- * - only the first recognizer made on the page ever hears anything (later ones stay deaf),
- * - the mic only turns on during a tap (a start() outside one is refused as not-allowed),
- * - starting one that's already running throws, and it says it has ended a little late.
- * Each start "hears" the next list of phrases, reported Chrome-style (every result so far, each time).
+ * A stand-in for the phone's speech-to-text. Each start "hears" the next list of phrases, reported
+ * Chrome-style (every result so far, each time). One session holds the mic at a time, and a start
+ * while another holds it hears nothing. The mic only turns on during a tap.
+ * - chrome: stop() and abort() end a session shortly after.
+ * - iphone (what Steven's iPhone does, as best we can tell): a "keep listening" session never lets
+ *   go of the mic once started, even when stopped; a one-stretch session ends by itself after a pause.
+ * - dead: the mic never comes on, and the recognizer never says anything.
  */
-async function fakeMicrophone(page: Page, sessions: string[][]) {
-  await page.addInitScript((queue) => {
-    const w = window as unknown as { made?: number; SpeechRecognition: unknown; webkitSpeechRecognition: unknown };
-    class FakeRecognition {
-      continuous = false;
-      interimResults = false;
-      lang = '';
-      onresult: ((e: unknown) => void) | null = null;
-      onend: (() => void) | null = null;
-      onerror: ((e: unknown) => void) | null = null;
-      private timers: number[] = [];
-      private running = false;
-      private ending = false;
-      private readonly deaf: boolean;
-      constructor() {
-        w.made = (w.made ?? 0) + 1;
-        this.deaf = w.made > 1;
-      }
-      start() {
-        if (this.running) throw new DOMException('already started', 'InvalidStateError');
-        this.running = true;
-        this.ending = false;
-        if (!navigator.userActivation.isActive) {
-          this.later(() => this.onerror?.({ error: 'not-allowed' }), 20);
-          this.later(() => this.end(), 30);
-          return;
+async function fakeMicrophone(page: Page, sessions: string[][], model: MicModel = 'chrome') {
+  await page.addInitScript(
+    ([queue, model]) => {
+      const w = window as unknown as { micHolder?: unknown; SpeechRecognition: unknown; webkitSpeechRecognition: unknown };
+      class FakeRecognition {
+        continuous = false;
+        interimResults = false;
+        lang = '';
+        onresult: ((e: unknown) => void) | null = null;
+        onend: (() => void) | null = null;
+        onerror: ((e: unknown) => void) | null = null;
+        onstart: (() => void) | null = null;
+        private timers: number[] = [];
+        private running = false;
+        private ending = false;
+        start() {
+          if (this.running) throw new DOMException('already started', 'InvalidStateError');
+          this.running = true;
+          if (model === 'dead') return;
+          if (!navigator.userActivation.isActive) {
+            this.later(() => this.onerror?.({ error: 'not-allowed' }), 20);
+            this.later(() => this.end(), 30);
+            return;
+          }
+          if (w.micHolder && w.micHolder !== this) return; // someone else has the mic: hears nothing
+          w.micHolder = this;
+          this.later(() => this.onstart?.(), 10);
+          const phrases = queue.shift() ?? [];
+          const results: { isFinal: boolean; 0: { transcript: string } }[] = [];
+          phrases.forEach((p, i) =>
+            this.later(() => {
+              results.push({ isFinal: true, 0: { transcript: p } });
+              this.onresult?.({ resultIndex: i, results: [...results] });
+            }, 40 * (i + 1)),
+          );
+          // One stretch: ends by itself after a pause.
+          if (!this.continuous) this.later(() => this.end(), 40 * phrases.length + 250);
         }
-        if (this.deaf) return;
-        const phrases = queue.shift() ?? [];
-        const results: { isFinal: boolean; 0: { transcript: string } }[] = [];
-        phrases.forEach((p, i) =>
-          this.later(() => {
-            results.push({ isFinal: true, 0: { transcript: p } });
-            this.onresult?.({ resultIndex: i, results: [...results] });
-          }, 40 * (i + 1)),
-        );
+        private later(fn: () => void, ms: number) {
+          this.timers.push(window.setTimeout(fn, ms));
+        }
+        private end() {
+          if (!this.running) return;
+          this.running = false;
+          this.ending = false;
+          if (w.micHolder === this) w.micHolder = undefined;
+          this.onend?.();
+        }
+        private stopping(ms: number) {
+          if (!this.running || this.ending) return;
+          // iPhone: once "keep listening" has started, it never lets go.
+          if (model === 'iphone' && this.continuous) return;
+          this.ending = true;
+          window.setTimeout(() => this.end(), ms);
+        }
+        stop() {
+          this.stopping(300);
+        }
+        abort() {
+          if (!(model === 'iphone' && this.continuous)) {
+            this.timers.forEach((t) => clearTimeout(t));
+            this.timers = [];
+          }
+          this.stopping(100);
+        }
       }
-      private later(fn: () => void, ms: number) {
-        this.timers.push(window.setTimeout(fn, ms));
-      }
-      private end() {
-        if (!this.running) return;
-        this.running = false;
-        this.ending = false;
-        this.onend?.();
-      }
-      // Stopping one that's already stopping does nothing more.
-      stop() {
-        if (!this.running || this.ending) return;
-        this.ending = true;
-        window.setTimeout(() => this.end(), 300);
-      }
-      abort() {
-        this.timers.forEach((t) => clearTimeout(t));
-        this.timers = [];
-        if (!this.running || this.ending) return;
-        this.ending = true;
-        window.setTimeout(() => this.end(), 100);
-      }
-    }
-    w.SpeechRecognition = FakeRecognition;
-    w.webkitSpeechRecognition = FakeRecognition;
-  }, sessions);
+      w.SpeechRecognition = FakeRecognition;
+      w.webkitSpeechRecognition = FakeRecognition;
+    },
+    [sessions, model] as const,
+  );
 }
+
+const IPHONE_UA =
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1';
 
 async function openMise(page: Page) {
   await openApp(page);
@@ -240,5 +255,50 @@ test.describe('Mise', () => {
     await page.locator('[data-hydrated="true"]').waitFor({ state: 'attached' });
     await page.getByRole('tab', { name: 'Mise' }).click();
     expect(await texts(page)).toEqual(['Smoked trout dip for the bar menu']);
+  });
+});
+
+test.describe('Mise on iPhone', () => {
+  test.use({ userAgent: IPHONE_UA });
+
+  test('talk, save, talk again: every tap hears, and each stretch ends by itself', async ({ page }) => {
+    await fakeMicrophone(page, [['order lemons'], ['burger night on Mondays'], ['call the fish guy']], 'iphone');
+    await openMise(page);
+    for (const [said, total] of [
+      ['order lemons', 1],
+      ['burger night on Mondays', 2],
+      ['call the fish guy', 3],
+    ] as const) {
+      await page.getByTestId('mise-mic').click();
+      await expect(page.getByTestId('mise-status')).toContainText('it stops when you pause');
+      await expect(page.getByTestId('mise-draft')).toHaveValue(said);
+      // It stops by itself after the pause.
+      await expect(page.getByTestId('mise-status')).toHaveText('Tap the mic and talk, or type below.');
+      await page.getByTestId('mise-save').click();
+      await expect(page.getByTestId('mise-note')).toHaveCount(total);
+    }
+    await expect(page.getByTestId('mise-mic-error')).toHaveCount(0);
+  });
+
+  test('tap the mic again to add more, even while it is still listening', async ({ page }) => {
+    await fakeMicrophone(page, [['order lemons'], ['and limes']], 'iphone');
+    await openMise(page);
+    await page.getByTestId('mise-mic').click();
+    await expect(page.getByTestId('mise-draft')).toHaveValue('order lemons');
+    await expect(page.getByTestId('mise-status')).toHaveText('Tap the mic and talk, or type below.');
+    await page.getByTestId('mise-mic').click();
+    await expect(page.getByTestId('mise-draft')).toHaveValue('order lemons and limes');
+    await page.getByTestId('mise-save').click();
+    expect(await texts(page)).toEqual(['Order lemons and limes']);
+  });
+
+  test("a mic that never comes on says so, with the iPhone setting to check", async ({ page }) => {
+    await fakeMicrophone(page, [['order lemons']], 'dead');
+    await openMise(page);
+    await page.getByTestId('mise-mic').click();
+    await expect(page.getByTestId('mise-status')).toContainText('Listening');
+    await expect(page.getByTestId('mise-mic-error')).toContainText("The mic didn't come on.", { timeout: 9000 });
+    await expect(page.getByTestId('mise-mic-error')).toContainText('Enable Dictation');
+    await expect(page.getByTestId('mise-status')).toHaveText('Tap the mic and talk, or type below.');
   });
 });
