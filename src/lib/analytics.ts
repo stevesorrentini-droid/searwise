@@ -35,6 +35,7 @@ type Events = {
   billing_portal_opened: { product: string };
   mise_listening: Record<string, never>;
   mise_mic_problem: { problem: string };
+  mise_keyboard_mic: Record<string, never>;
   mise_saved: { notes: number; todos: number; signed_in: boolean };
 };
 

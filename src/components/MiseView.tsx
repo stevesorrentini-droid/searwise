@@ -17,7 +17,7 @@ import {
   type Note,
   type NoteKind,
 } from '@/lib/notes';
-import { Dictation, isAppleWebKit, speechRecognition, type DictationProblem } from '@/lib/dictation';
+import { Dictation, isAppleWebKit, isIPhoneOrIPad, speechRecognition, type DictationProblem } from '@/lib/dictation';
 import { useAuth } from './AuthProvider';
 import { useVenue } from './VenueProvider';
 
@@ -69,6 +69,12 @@ export default function MiseView() {
   const canListen = useSyncExternalStore(noSubscription, () => speechRecognition() !== null, () => false);
   // On iPhone (and Safari) each tap takes one stretch of speech; elsewhere it listens until stopped.
   const apple = useSyncExternalStore(noSubscription, () => isAppleWebKit(navigator.userAgent, navigator.maxTouchPoints), () => false);
+  // iPhone and iPad: Safari's speech-to-text stops turning speech into words after the first use,
+  // on and off (seen in the mic check on Steven's iPhone). The keyboard's own dictation mic never
+  // does, so there the mic button opens the keyboard on the box instead.
+  const keyboardMic = useSyncExternalStore(noSubscription, () => isIPhoneOrIPad(navigator.userAgent, navigator.maxTouchPoints), () => false);
+  const [keyboardHint, setKeyboardHint] = useState(false);
+  const draftBox = useRef<HTMLTextAreaElement | null>(null);
   // ?micdebug=1: show every step the mic goes through, and send it to the server logs (test links only).
   const micDebug = useSyncExternalStore(
     noSubscription,
@@ -200,7 +206,19 @@ export default function MiseView() {
     return dictation.current;
   }
 
-  /** Runs right inside the tap: iPhone Safari only turns the mic on then. */
+  /** iPhone: open the keyboard on the box (focus only opens it inside a tap), for its dictation mic. */
+  function openKeyboardMic() {
+    const box = draftBox.current;
+    if (!box) return;
+    box.focus();
+    const end = box.value.length;
+    box.setSelectionRange(end, end);
+    setKeyboardHint(true);
+    debug('tap: keyboard mic');
+    track('mise_keyboard_mic', {});
+  }
+
+  /** Runs right inside the tap: Safari only turns the mic on then. */
   function startListening() {
     const d = dictator();
     if (!d) {
@@ -301,10 +319,10 @@ export default function MiseView() {
 
       <div className="flex flex-col gap-3 rounded-xl border border-line bg-panel p-4 sm:p-5">
         <div className="flex items-center gap-3">
-          {canListen && (
+          {(canListen || keyboardMic) && (
             <button
               type="button"
-              onClick={listening ? stopListening : startListening}
+              onClick={keyboardMic ? openKeyboardMic : listening ? stopListening : startListening}
               aria-pressed={listening}
               data-testid="mise-mic"
               className={
@@ -317,7 +335,11 @@ export default function MiseView() {
             </button>
           )}
           <p className="text-sm text-muted" data-testid="mise-status">
-            {listening
+            {keyboardMic
+              ? keyboardHint
+                ? 'Now tap 🎤 on your keyboard and talk. Say “next note” to start a new one.'
+                : 'Tap the mic, then 🎤 on your keyboard, and talk. Or type below.'
+              : listening
               ? apple
                 ? 'Listening… it stops when you pause. Tap the mic again to add more.'
                 : 'Listening… tap to stop.'
@@ -340,6 +362,8 @@ export default function MiseView() {
           Note
         </label>
         <textarea
+          ref={draftBox}
+          onBlur={() => setKeyboardHint(false)}
           id="mise-draft"
           data-testid="mise-draft"
           rows={3}

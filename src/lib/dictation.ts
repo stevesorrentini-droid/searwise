@@ -35,6 +35,11 @@ export function speechRecognition(): RecognitionClass | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
+/** iPhone or iPad (including an iPad asking for the desktop site): they have a keyboard dictation mic. */
+export function isIPhoneOrIPad(ua: string, touchPoints = 0): boolean {
+  return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && touchPoints > 1);
+}
+
 /** iPhone, iPad, or Safari on a Mac: every browser on an iPhone is Safari underneath. */
 export function isAppleWebKit(ua: string, touchPoints = 0): boolean {
   if (/iPhone|iPad|iPod/.test(ua)) return true;

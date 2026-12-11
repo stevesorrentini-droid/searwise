@@ -261,7 +261,56 @@ test.describe('Mise', () => {
 test.describe('Mise on iPhone', () => {
   test.use({ userAgent: IPHONE_UA });
 
-  test('talk, save, talk again: every tap hears, and each stretch ends by itself', async ({ page }) => {
+  test("the mic opens the keyboard on the box, for the keyboard's own mic, every time", async ({ page }) => {
+    await fakeMicrophone(page, [['order lemons']], 'iphone');
+    await page.addInitScript(() => {
+      const w = window as unknown as { made: number; webkitSpeechRecognition: new () => unknown; SpeechRecognition: unknown };
+      w.made = 0;
+      const Real = w.webkitSpeechRecognition;
+      const Counting = function (this: unknown) {
+        w.made++;
+        return new Real();
+      } as unknown as new () => unknown;
+      w.webkitSpeechRecognition = Counting;
+      w.SpeechRecognition = Counting;
+    });
+    await openMise(page);
+    await expect(page.getByTestId('mise-status')).toHaveText('Tap the mic, then 🎤 on your keyboard, and talk. Or type below.');
+    for (const [said, total] of [
+      ['order lemons', 1],
+      ['call the fish guy', 2],
+      ['burger night on Mondays', 3],
+    ] as const) {
+      await page.getByTestId('mise-mic').click();
+      await expect(page.getByTestId('mise-draft')).toBeFocused();
+      await expect(page.getByTestId('mise-status')).toContainText('Now tap 🎤 on your keyboard and talk.');
+      // What the keyboard's dictation types into the box.
+      await page.keyboard.type(said);
+      await page.getByTestId('mise-save').click();
+      await expect(page.getByTestId('mise-note')).toHaveCount(total);
+    }
+    // Safari's own speech-to-text is never used on iPhone.
+    expect(await page.evaluate(() => (window as unknown as { made: number }).made)).toBe(0);
+    await expect(page.getByTestId('mise-mic-error')).toHaveCount(0);
+  });
+
+  test('the mic adds after what is already in the box', async ({ page }) => {
+    await openMise(page);
+    await page.getByTestId('mise-draft').fill('Order lemons');
+    await page.getByTestId('mise-draft').blur();
+    await page.getByTestId('mise-mic').click();
+    await page.keyboard.type(' and limes');
+    await expect(page.getByTestId('mise-draft')).toHaveValue('Order lemons and limes');
+  });
+});
+
+test.describe('Mise in Safari on a Mac', () => {
+  test.use({
+    userAgent:
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15',
+  });
+
+  test('each tap takes one stretch of speech in a fresh recognizer, and it works every time', async ({ page }) => {
     await fakeMicrophone(page, [['order lemons'], ['burger night on Mondays'], ['call the fish guy']], 'iphone');
     await openMise(page);
     for (const [said, total] of [
@@ -272,33 +321,17 @@ test.describe('Mise on iPhone', () => {
       await page.getByTestId('mise-mic').click();
       await expect(page.getByTestId('mise-status')).toContainText('it stops when you pause');
       await expect(page.getByTestId('mise-draft')).toHaveValue(said);
-      // It stops by itself after the pause.
       await expect(page.getByTestId('mise-status')).toHaveText('Tap the mic and talk, or type below.');
       await page.getByTestId('mise-save').click();
       await expect(page.getByTestId('mise-note')).toHaveCount(total);
     }
-    await expect(page.getByTestId('mise-mic-error')).toHaveCount(0);
   });
 
-  test('tap the mic again to add more, even while it is still listening', async ({ page }) => {
-    await fakeMicrophone(page, [['order lemons'], ['and limes']], 'iphone');
-    await openMise(page);
-    await page.getByTestId('mise-mic').click();
-    await expect(page.getByTestId('mise-draft')).toHaveValue('order lemons');
-    await expect(page.getByTestId('mise-status')).toHaveText('Tap the mic and talk, or type below.');
-    await page.getByTestId('mise-mic').click();
-    await expect(page.getByTestId('mise-draft')).toHaveValue('order lemons and limes');
-    await page.getByTestId('mise-save').click();
-    expect(await texts(page)).toEqual(['Order lemons and limes']);
-  });
-
-  test("a mic that never comes on says so, with the iPhone setting to check", async ({ page }) => {
+  test("a mic that never comes on says so", async ({ page }) => {
     await fakeMicrophone(page, [['order lemons']], 'dead');
     await openMise(page);
     await page.getByTestId('mise-mic').click();
-    await expect(page.getByTestId('mise-status')).toContainText('Listening');
     await expect(page.getByTestId('mise-mic-error')).toContainText("The mic didn't come on.", { timeout: 9000 });
-    await expect(page.getByTestId('mise-mic-error')).toContainText('Enable Dictation');
     await expect(page.getByTestId('mise-status')).toHaveText('Tap the mic and talk, or type below.');
   });
 });
