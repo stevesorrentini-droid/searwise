@@ -17,28 +17,9 @@ import {
   type Note,
   type NoteKind,
 } from '@/lib/notes';
+import { Dictation, isAppleWebKit, isIPhoneOrIPad, speechRecognition, type DictationProblem } from '@/lib/dictation';
 import { useAuth } from './AuthProvider';
 import { useVenue } from './VenueProvider';
-
-/** The browser's speech-to-text, where it has one (Chrome and Safari; not Firefox). Same as Shakewise's count by voice. */
-interface Recognition {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  start: () => void;
-  stop: () => void;
-  abort?: () => void;
-  onresult: ((e: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null;
-  onend: (() => void) | null;
-  onerror: ((e: { error: string }) => void) | null;
-}
-type RecognitionClass = new () => Recognition;
-
-function speechRecognition(): RecognitionClass | null {
-  if (typeof window === 'undefined') return null;
-  const w = window as unknown as { SpeechRecognition?: RecognitionClass; webkitSpeechRecognition?: RecognitionClass };
-  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
-}
 
 const noSubscription = () => () => {};
 const GUEST_NOTES = 'searwise:guest-notes';
@@ -86,10 +67,38 @@ export default function MiseView() {
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   const [copied, setCopied] = useState(false);
   const canListen = useSyncExternalStore(noSubscription, () => speechRecognition() !== null, () => false);
-  const listen = useRef<{ r: Recognition; base: string; startedAt: number; heardAny: boolean } | null>(null);
-  const wantListening = useRef(false);
-  /** A dropped session that hasn't let go of the mic yet. Phones refuse a new one until it has. */
-  const releasing = useRef<Promise<void> | null>(null);
+  // On iPhone (and Safari) each tap takes one stretch of speech; elsewhere it listens until stopped.
+  const apple = useSyncExternalStore(noSubscription, () => isAppleWebKit(navigator.userAgent, navigator.maxTouchPoints), () => false);
+  // iPhone and iPad: Safari's speech-to-text stops turning speech into words after the first use,
+  // on and off (seen in the mic check on Steven's iPhone). The keyboard's own dictation mic never
+  // does, so there the mic button opens the keyboard on the box instead.
+  const keyboardMic = useSyncExternalStore(noSubscription, () => isIPhoneOrIPad(navigator.userAgent, navigator.maxTouchPoints), () => false);
+  const [keyboardHint, setKeyboardHint] = useState(false);
+  const draftBox = useRef<HTMLTextAreaElement | null>(null);
+  // ?micdebug=1: show every step the mic goes through, and send it to the server logs (test links only).
+  const micDebug = useSyncExternalStore(
+    noSubscription,
+    () => new URLSearchParams(window.location.search).has('micdebug'),
+    () => false,
+  );
+  const [debugLines, setDebugLines] = useState<string[]>([]);
+  const debugStart = useRef(0);
+  function debug(step: string) {
+    if (!micDebug) return;
+    if (!debugStart.current) debugStart.current = Date.now();
+    const line = `${((Date.now() - debugStart.current) / 1000).toFixed(2)}s ${step}`;
+    setDebugLines((l) => [...l.slice(-39), line]);
+    try {
+      navigator.sendBeacon('/api/mise/debug', JSON.stringify({ line, ua: navigator.userAgent }));
+    } catch {
+      // Best effort.
+    }
+  }
+
+  /** One for the page, used for every take (see lib/dictation.ts). */
+  const dictation = useRef<Dictation | null>(null);
+  /** What was in the box when this stretch of listening started; new words go after it. */
+  const base = useRef('');
 
   // The box's words, also kept in refs so a listening session always builds on the latest.
   function putDraft(v: string) {
@@ -135,18 +144,7 @@ export default function MiseView() {
   const notes = useMemo(() => (loaded?.key === key ? loaded.notes : []), [loaded, key]);
   const ready = loaded?.key === key;
 
-  useEffect(() => {
-    return () => {
-      const s = listen.current;
-      listen.current = null;
-      wantListening.current = false;
-      try {
-        s?.r.abort?.();
-      } catch {
-        // Already stopped.
-      }
-    };
-  }, []);
+  useEffect(() => () => dictation.current?.drop(), []);
 
   /** Changes the list on screen, then saves it (to the tab, or to the venue). A failed save reloads. */
   const change = useCallback(
@@ -167,128 +165,86 @@ export default function MiseView() {
     [key],
   );
 
-  /** Words from this listening session, added after what was in the box when it started. */
-  function joined(base: string, said: string): string {
-    if (!said) return base;
-    return base ? `${base}${/\s$/.test(base) ? '' : ' '}${said}` : said;
+  function joined(before: string, said: string): string {
+    if (!said) return before;
+    return before ? `${before}${/\s$/.test(before) ? '' : ' '}${said}` : said;
   }
 
-  /**
-   * Starts one listening session. Every handler checks it's still the current session, so a
-   * stopped one that reports late (phones do) can't restart the mic or write into the box.
-   * Each session rebuilds its words from all its results: Chrome and Safari report them differently.
-   */
-  function begin(base: string, restarts: number): boolean {
-    const SR = speechRecognition();
-    if (!SR) return false;
-    const r = new SR();
-    r.continuous = true;
-    r.interimResults = true;
-    r.lang = navigator.language || 'en-US';
-    const s = { r, base, startedAt: Date.now(), heardAny: false };
-    r.onresult = (e) => {
-      if (listen.current !== s) return;
-      let finals = '';
-      let pending = '';
-      for (let i = 0; i < e.results.length; i++) {
-        const res = e.results[i];
-        const t = (res[0]?.transcript ?? '').trim();
-        if (!t) continue;
-        if (res.isFinal) finals += (finals ? ' ' : '') + t;
-        else pending += (pending ? ' ' : '') + t;
-      }
-      s.heardAny = true;
-      putDraft(joined(s.base, finals));
-      setInterim(pending);
-    };
-    r.onerror = (e) => {
-      if (listen.current !== s) return;
-      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
-        wantListening.current = false;
-        setMicError('The microphone is blocked for this site. Allow it in your browser settings, or tap the mic on your keyboard and talk into the box.');
-      } else if (e.error !== 'no-speech' && e.error !== 'aborted') {
-        setMicError("Listening stopped. Tap the mic again, or use your keyboard's mic in the box.");
-      }
-    };
-    r.onend = () => {
-      if (listen.current !== s) return;
-      // Keep the last words heard, even if they never became final.
-      putDraft(joined(draftRef.current, interimRef.current));
-      setInterim('');
-      listen.current = null;
-      // Phones stop listening after a pause: carry on in a new session until the chef taps stop,
-      // unless the mic keeps ending at once (then say so instead of trying forever).
-      const quick = !s.heardAny && Date.now() - s.startedAt < 1500;
-      const next = quick ? restarts + 1 : 0;
-      if (wantListening.current && next < 3 && begin(draftRef.current, next)) return;
-      if (wantListening.current && next >= 3) setMicError("The mic keeps stopping. Tap it again, or use your keyboard's mic in the box.");
-      wantListening.current = false;
-      setListening(false);
-    };
-    listen.current = s;
-    try {
-      r.start();
-      return true;
-    } catch {
-      listen.current = null;
-      return false;
-    }
-  }
-
-  /** Drops the current session at once (saving, typing, leaving): nothing more from it lands. */
-  function abandon() {
-    const s = listen.current;
-    listen.current = null;
-    wantListening.current = false;
-    if (s) {
-      s.r.onresult = null;
-      s.r.onerror = null;
-      const released = new Promise<void>((resolve) => {
-        s.r.onend = () => resolve();
-        // Some browsers never say; don't wait forever.
-        window.setTimeout(resolve, 1500);
-      });
-      const tracked: Promise<void> = released.then(() => {
-        if (releasing.current === tracked) releasing.current = null;
-      });
-      releasing.current = tracked;
-      try {
-        if (s.r.abort) s.r.abort();
-        else s.r.stop();
-      } catch {
-        // Already stopped.
-      }
-    }
+  /** Keep what this stretch heard, settled or not, as the start of the next. */
+  function keepHeard() {
+    base.current = joined(draftRef.current, interimRef.current);
+    putDraft(base.current);
     setInterim('');
-    setListening(false);
   }
 
-  async function startListening() {
-    abandon();
+  function dictator(): Dictation | null {
+    if (dictation.current) return dictation.current;
+    const SR = speechRecognition();
+    if (!SR) return null;
+    const appleDevice = isAppleWebKit(navigator.userAgent, navigator.maxTouchPoints);
+    dictation.current = new Dictation(SR, {
+      words: (settled, pending) => {
+        putDraft(joined(base.current, settled));
+        setInterim(pending);
+      },
+      pause: keepHeard,
+      debug,
+      ended: (problem?: DictationProblem) => {
+        keepHeard();
+        setListening(false);
+        if (problem) track('mise_mic_problem', { problem });
+        const appleTip = appleDevice ? ' On iPhone, check Settings → General → Keyboard → Enable Dictation is on, and allow the microphone for this site.' : '';
+        if (problem === 'blocked') {
+          setMicError(`The microphone isn't allowed here.${appleTip || ' Allow it in your browser settings.'} Or tap the box and use the mic on your keyboard.`);
+        } else if (problem === 'no-mic') {
+          setMicError(`The mic didn't come on.${appleTip} Or tap the box and use the mic on your keyboard.`);
+        } else if (problem) {
+          setMicError("The mic stopped. Tap it again, or tap the box and use the mic on your keyboard.");
+        }
+      },
+    }, { continuous: !appleDevice });
+    return dictation.current;
+  }
+
+  /** iPhone: open the keyboard on the box (focus only opens it inside a tap), for its dictation mic. */
+  function openKeyboardMic() {
+    const box = draftBox.current;
+    if (!box) return;
+    box.focus();
+    const end = box.value.length;
+    box.setSelectionRange(end, end);
+    setKeyboardHint(true);
+    debug('tap: keyboard mic');
+    track('mise_keyboard_mic', {});
+  }
+
+  /** Runs right inside the tap: Safari only turns the mic on then. */
+  function startListening() {
+    const d = dictator();
+    if (!d) {
+      debug('tap: no speech recognition in this browser');
+      return;
+    }
     setMicError('');
-    wantListening.current = true;
-    setListening(true);
-    // Wait for the last session to let go of the mic, or this one gets refused.
-    if (releasing.current) await releasing.current;
-    if (!wantListening.current) return;
-    if (begin(draftRef.current, 0)) {
+    base.current = draftRef.current;
+    if (d.start()) {
+      setListening(true);
       track('mise_listening', {});
     } else {
-      wantListening.current = false;
-      setListening(false);
       setMicError("Couldn't start listening. Use your keyboard's mic in the box instead.");
     }
   }
 
-  /** The chef taps stop: the last words still arrive, then the session ends. */
   function stopListening() {
-    wantListening.current = false;
+    dictation.current?.stop();
     setListening(false);
-    try {
-      listen.current?.r.stop();
-    } catch {
-      abandon();
-    }
+  }
+
+  /** Stop at once, ignoring anything more it hears (saving, clearing, typing over). */
+  function abandon() {
+    dictation.current?.drop();
+    setInterim('');
+    setListening(false);
   }
 
   async function save() {
@@ -363,10 +319,10 @@ export default function MiseView() {
 
       <div className="flex flex-col gap-3 rounded-xl border border-line bg-panel p-4 sm:p-5">
         <div className="flex items-center gap-3">
-          {canListen && (
+          {(canListen || keyboardMic) && (
             <button
               type="button"
-              onClick={listening ? stopListening : () => void startListening()}
+              onClick={keyboardMic ? openKeyboardMic : listening ? stopListening : startListening}
               aria-pressed={listening}
               data-testid="mise-mic"
               className={
@@ -379,7 +335,17 @@ export default function MiseView() {
             </button>
           )}
           <p className="text-sm text-muted" data-testid="mise-status">
-            {listening ? 'Listening… tap to stop.' : canListen ? 'Tap the mic and talk, or type below.' : "Type below, or use your keyboard's mic."}
+            {keyboardMic
+              ? keyboardHint
+                ? 'Now tap 🎤 on your keyboard and talk. Say “next note” to start a new one.'
+                : 'Tap the mic, then 🎤 on your keyboard, and talk. Or type below.'
+              : listening
+              ? apple
+                ? 'Listening… it stops when you pause. Tap the mic again to add more.'
+                : 'Listening… tap to stop.'
+              : canListen
+                ? 'Tap the mic and talk, or type below.'
+                : "Type below, or use your keyboard's mic."}
           </p>
         </div>
         {micError && (
@@ -387,10 +353,17 @@ export default function MiseView() {
             {micError}
           </p>
         )}
+        {micDebug && (
+          <pre className="max-h-60 overflow-auto whitespace-pre-wrap rounded-md border border-line bg-ink p-2 text-[11px] leading-snug text-muted" data-testid="mise-debug">
+            {`Mic check · ${canListen ? 'speech-to-text found' : 'no speech-to-text'}\n${debugLines.join('\n') || 'Tap the mic.'}`}
+          </pre>
+        )}
         <label className="sr-only" htmlFor="mise-draft">
           Note
         </label>
         <textarea
+          ref={draftBox}
+          onBlur={() => setKeyboardHint(false)}
           id="mise-draft"
           data-testid="mise-draft"
           rows={3}
@@ -398,7 +371,7 @@ export default function MiseView() {
           value={heard}
           onChange={(e) => {
             // Typing while the mic is on: stop listening, so the two don't write over each other.
-            if (listen.current) abandon();
+            if (listening) abandon();
             putDraft(e.target.value);
             setInterim('');
           }}
