@@ -43,7 +43,8 @@ export default function Calculator() {
           </button>
         </p>
       )}
-      <div role="tablist" aria-label="Calculators" className="flex gap-2 overflow-x-auto border-b border-line">
+      {/* Phones: every tab in view at once (two rows), no sideways swiping. Wider screens: one row. */}
+      <div role="tablist" aria-label="Calculators" className="grid grid-cols-4 gap-1.5 md:flex md:gap-2 md:border-b md:border-line">
         {TABS.map((t) => (
           <button
             key={t.id}
@@ -54,8 +55,10 @@ export default function Calculator() {
             aria-controls={`panel-${t.id}`}
             onClick={() => setTab(t.id)}
             className={
-              '-mb-px min-h-11 shrink-0 border-b-2 px-4 text-sm font-medium ' +
-              (tab === t.id ? 'border-copper text-cream' : 'border-transparent text-muted hover:text-cream')
+              'min-h-11 rounded-md border px-1 text-center text-xs font-medium leading-tight sm:text-sm md:-mb-px md:shrink-0 md:rounded-none md:border-0 md:border-b-2 md:px-4 ' +
+              (tab === t.id
+                ? 'border-copper bg-copper/15 text-cream md:border-copper md:bg-transparent'
+                : 'border-line text-muted hover:text-cream md:border-transparent')
             }
           >
             {t.label}
