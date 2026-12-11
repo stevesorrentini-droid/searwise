@@ -13,12 +13,12 @@ import MiseView from '@/components/MiseView';
 
 const TABS = [
   { id: 'plate', label: 'Plate cost' },
+  { id: 'mise', label: 'Mise' },
   { id: 'ingredients', label: 'Ingredients' },
   { id: 'menu', label: 'Menu check-up' },
   { id: 'matrix', label: 'Food matrix' },
   { id: 'inventory', label: 'Inventory' },
   { id: 'yield', label: 'Yield test' },
-  { id: 'mise', label: 'Mise' },
 ] as const;
 
 type TabId = (typeof TABS)[number]['id'];
