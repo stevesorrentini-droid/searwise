@@ -9,6 +9,7 @@ type Events = {
   sign_in_opened: { from: SignInSource };
   sign_in_link_requested: { from: SignInSource };
   sign_in_code_used: { from: SignInSource };
+  sign_in_provider_clicked: { provider: 'google' | 'apple'; from: SignInSource };
   signed_in: Record<string, never>;
   ingredient_saved: { category: string; is_new: boolean; signed_in: boolean };
   ingredient_deleted: { category: string };
