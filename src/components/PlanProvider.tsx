@@ -84,7 +84,8 @@ export function PlanProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const db = getSupabase();
-    if (!billingOn || !db || !userId || !key) return;
+    // Loaded during the beta too: anyone can pay early, and their plan shows.
+    if (!db || !userId || !key) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let tries = returned === 'success' ? 8 : 1;

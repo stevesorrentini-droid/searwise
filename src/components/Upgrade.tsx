@@ -1,6 +1,6 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { BETA_ENDS_SHORT, BUNDLE_EXTRA, buyLabel, planEndsAt, PRICES, PRO_FEATURES, TRIAL_NOTE, trialEndsAt } from '@/lib/billing';
 import { usePlan } from './PlanProvider';
 
@@ -91,15 +91,40 @@ export function ProGate({ feature, children }: { feature: string; children: Reac
 /** The plan in the header: the beta, Pro (with Manage billing), or Upgrade. Signed in only. */
 export function PlanBadge() {
   const { plan, billing, codeUntil, act, busy } = usePlan();
+  const [open, setOpen] = useState(false);
   if (!plan || plan === 'loading') return <Message />;
-  if (plan === 'beta') {
+  // During the beta Pro is free for everyone, and anyone can start paying early to keep it after.
+  if (plan === 'beta' && !billing.searwise) {
     return (
-      <span className="rounded-full border border-copper/50 px-3 py-1 text-xs text-copper" data-testid="plan-badge">
-        Pro · free during the beta, until {BETA_ENDS_SHORT}
-      </span>
+      <div className="flex flex-col items-start gap-2 sm:items-end">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="rounded-full border border-copper/50 px-3 py-1 text-xs text-copper" data-testid="plan-badge">
+            Pro · free during the beta, until {BETA_ENDS_SHORT}
+          </span>
+          <button
+            type="button"
+            onClick={() => setOpen((o) => !o)}
+            aria-expanded={open}
+            className="min-h-11 text-sm text-copper underline"
+            data-testid="start-pro"
+          >
+            {open ? 'Hide plans' : billing.shakewiseOnly ? 'Add Searwise to your plan' : 'Start Pro now'}
+          </button>
+        </div>
+        {open && (
+          <div className="w-full max-w-md rounded-xl border border-copper/40 bg-copper/5 p-4 text-left" data-testid="start-pro-panel">
+            <p className="mb-3 text-sm text-muted">
+              Pro is free for everyone until {BETA_ENDS_SHORT}. Start your plan now to keep invoice scanning and inventory after that.
+            </p>
+            <UpgradeOptions />
+          </div>
+        )}
+        {!open && <Message />}
+      </div>
     );
   }
-  if (plan === 'pro') {
+  // On a paid plan (also during the beta): show it, with Manage billing.
+  if (plan === 'pro' || plan === 'beta') {
     const sub = billing.searwise;
     const ends = sub ? planEndsAt(sub) : null;
     const trialEnd = sub && !ends ? trialEndsAt(sub) : null;
