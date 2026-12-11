@@ -1,8 +1,11 @@
 'use client';
 
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
 import type { SignInSource } from '@/lib/analytics';
 import { inAppBrowserName } from '@/lib/sign-in-link';
+import { enabledProviders, PROVIDER_LABEL, providersKey, type SignInProvider } from '@/lib/sign-in-providers';
+
+const noSubscription = () => () => {};
 import { useAuth } from './AuthProvider';
 import { inputClass } from './ui';
 
@@ -22,7 +25,31 @@ export default function SignInForm({
   testIdPrefix?: string;
   autoFocus?: boolean;
 }) {
-  const { linkError, sendSignInLink, verifyCode } = useAuth();
+  const { linkError, sendSignInLink, verifyCode, signInWithProvider } = useAuth();
+  // Known only in the browser (settings, preview switch, which app's browser this is).
+  const providers = useSyncExternalStore(
+    noSubscription,
+    () => providersKey(navigator.userAgent, inAppBrowserName),
+    () => '',
+  )
+    .split(',')
+    .filter(Boolean) as SignInProvider[];
+  const browserApp = useSyncExternalStore(noSubscription, () => inAppBrowserName(navigator.userAgent), () => null);
+  const googleLeftOut = browserApp !== null && enabledProviders().includes('google');
+  const [going, setGoing] = useState<SignInProvider | null>(null);
+  const [providerError, setProviderError] = useState('');
+
+  async function continueWith(provider: SignInProvider) {
+    setGoing(provider);
+    setProviderError('');
+    try {
+      await signInWithProvider(provider, from);
+      // The page now goes to Google or Apple; the button stays busy until it does.
+    } catch (err) {
+      setGoing(null);
+      setProviderError(err instanceof Error ? err.message : 'Try again, or use your email.');
+    }
+  }
   const [address, setAddress] = useState('');
   const [sentTo, setSentTo] = useState('');
   const [code, setCode] = useState('');
@@ -74,6 +101,42 @@ export default function SignInForm({
 
   return (
     <div className="flex w-full max-w-md flex-col gap-3">
+      {status !== 'sent' && providers.length > 0 && (
+        <div className="flex flex-col gap-2" data-testid={`${testIdPrefix}-providers`}>
+          {providers.map((p) => (
+            <button
+              key={p}
+              type="button"
+              onClick={() => void continueWith(p)}
+              disabled={going !== null}
+              className={
+                p === 'apple'
+                  ? 'min-h-11 w-full rounded-md bg-cream px-4 py-2.5 text-sm font-medium text-ink disabled:opacity-60'
+                  : 'min-h-11 w-full rounded-md border border-cream/70 bg-raised px-4 py-2.5 text-sm font-medium text-cream hover:border-cream disabled:opacity-60'
+              }
+              data-testid={`${testIdPrefix}-${p}`}
+            >
+              {going === p ? 'Opening…' : PROVIDER_LABEL[p]}
+            </button>
+          ))}
+          {providerError && (
+            <p className="text-sm text-bad" role="alert" data-testid={`${testIdPrefix}-provider-error`}>
+              {providerError}
+            </p>
+          )}
+          <p className="flex items-center gap-3 text-xs text-muted" aria-hidden>
+            <span className="h-px flex-1 bg-line" />
+            or use your email
+            <span className="h-px flex-1 bg-line" />
+          </p>
+        </div>
+      )}
+      {status !== 'sent' && googleLeftOut && (
+        <p className="text-xs text-muted" data-testid={`${testIdPrefix}-google-in-app`}>
+          Google sign-in doesn&apos;t work inside {browserApp}&apos;s browser. Use your email below, or tap ••• and choose Open in
+          browser to use Google.
+        </p>
+      )}
       <form onSubmit={submit} noValidate className="flex w-full flex-col gap-2" data-testid={`${testIdPrefix}-form`}>
         <label className="text-sm text-muted" htmlFor={id}>
           {intro ?? <>We&apos;ll email you a link and a code. No password needed.</>}
