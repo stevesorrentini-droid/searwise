@@ -74,6 +74,8 @@ export default function MiseView() {
   // does, so there the mic button opens the keyboard on the box instead.
   const keyboardMic = useSyncExternalStore(noSubscription, () => isIPhoneOrIPad(navigator.userAgent, navigator.maxTouchPoints), () => false);
   const [keyboardHint, setKeyboardHint] = useState(false);
+  /** Notes the chef switched in the preview (to-do <-> idea) before saving, by their text. */
+  const [switched, setSwitched] = useState<Record<string, NoteKind>>({});
   const draftBox = useRef<HTMLTextAreaElement | null>(null);
   // ?micdebug=1: show every step the mic goes through, and send it to the server logs (test links only).
   const micDebug = useSyncExternalStore(
@@ -250,7 +252,7 @@ export default function MiseView() {
   async function save() {
     const said = `${draftRef.current} ${interimRef.current}`.trim();
     abandon();
-    const parts = splitNotes(said);
+    const parts = splitNotes(said).map((p) => ({ ...p, kind: switched[p.text] ?? p.kind }));
     if (!parts.length) return;
     if (notes.length + parts.length > MAX_NOTES) {
       setError(`That's more than ${MAX_NOTES} notes. Clear the done ones first.`);
@@ -266,6 +268,7 @@ export default function MiseView() {
       createdAt: new Date(now + (parts.length - i)).toISOString(),
     }));
     putDraft('');
+    setSwitched({});
     setInterim('');
     track('mise_saved', { notes: fresh.length, todos: fresh.filter((n) => n.kind === 'todo').length, signed_in: key !== 'guest' });
     await change([...fresh, ...notes], async () => {
@@ -307,6 +310,8 @@ export default function MiseView() {
   const doneIds = notes.filter((n) => n.done).map((n) => n.id);
   const heard = draft + (interim ? `${draft ? ' ' : ''}${interim}` : '');
   const canSave = heard.trim().length > 0;
+  // What Save will make, as it's said or typed: each note, and whether it's a to-do or an idea.
+  const preview = splitNotes(heard).map((p) => ({ ...p, kind: switched[p.text] ?? p.kind }));
 
   return (
     <section className="flex flex-col gap-5" data-testid="mise">
@@ -384,6 +389,33 @@ export default function MiseView() {
           placeholder="Order more shallots. Next note: halibut special with brown butter and capers."
           className="w-full rounded-md border border-line bg-raised px-3 py-2 text-cream placeholder:text-muted/60 focus:border-copper focus:outline-none"
         />
+        {preview.length > 0 && (
+          <div className="flex flex-col gap-1.5" data-testid="mise-preview">
+            <p className="text-xs text-muted">Saves as · tap a label to switch it</p>
+            <ul className="flex flex-col gap-1.5">
+              {preview.map((p, i) => (
+                <li key={`${i}-${p.text}`} className="flex items-start gap-2 text-sm" data-testid="mise-preview-note" data-kind={p.kind}>
+                  <button
+                    type="button"
+                    // Keep the keyboard (and its dictation) open while switching.
+                    onPointerDown={(e) => e.preventDefault()}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setSwitched((sw) => ({ ...sw, [p.text]: p.kind === 'todo' ? 'idea' : 'todo' }))}
+                    aria-label={p.kind === 'todo' ? `To do: ${p.text}. Tap to make it an idea.` : `Idea: ${p.text}. Tap to make it a to-do.`}
+                    data-testid="mise-preview-kind"
+                    className={
+                      'min-h-8 shrink-0 rounded-full border px-2.5 text-xs font-medium ' +
+                      (p.kind === 'todo' ? 'border-copper bg-copper/15 text-copper' : 'border-cream/40 bg-cream/5 text-cream')
+                    }
+                  >
+                    {p.kind === 'todo' ? '☐ To do' : '✦ Idea'}
+                  </button>
+                  <span className="min-w-0 break-words pt-1 text-cream/90">{p.text}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -406,7 +438,9 @@ export default function MiseView() {
               Clear
             </button>
           )}
-          <span className="text-xs text-muted/80">New line or &ldquo;next note&rdquo; = a new note. Things to do go on the to-do list; the rest are ideas.</span>
+          <span className="text-xs text-muted/80">
+            New line or &ldquo;next note&rdquo; = a new note. Start with &ldquo;to do&rdquo; or &ldquo;idea&rdquo; to decide, or tap its label.
+          </span>
         </div>
       </div>
 
@@ -479,7 +513,7 @@ export default function MiseView() {
                   className="mt-1 size-5 shrink-0 accent-copper"
                 />
               ) : (
-                <span aria-hidden className="mt-1 flex size-5 shrink-0 items-center justify-center text-brass">
+                <span aria-hidden className="mt-1 flex size-5 shrink-0 items-center justify-center text-cream/70">
                   ✦
                 </span>
               )}

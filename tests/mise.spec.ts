@@ -162,6 +162,36 @@ test.describe('Mise', () => {
     await expect(page.getByTestId('mise-debug')).toContainText('"order lemons"');
   });
 
+  test('before saving, each note shows To do or Idea, and a tap switches it', async ({ page }) => {
+    await openMise(page);
+    await expect(page.getByTestId('mise-preview')).toHaveCount(0);
+    await page.getByTestId('mise-draft').fill("We're out of shallots next note let's add brussels sprouts with hot honey next note call the fish guy");
+    const notes = page.getByTestId('mise-preview-note');
+    await expect(notes).toHaveCount(3);
+    await expect(notes.nth(0)).toHaveAttribute('data-kind', 'todo');
+    await expect(notes.nth(0)).toContainText("We're out of shallots");
+    await expect(notes.nth(1)).toHaveAttribute('data-kind', 'idea');
+    await expect(notes.nth(1).getByTestId('mise-preview-kind')).toHaveText('✦ Idea');
+    await expect(notes.nth(2)).toHaveAttribute('data-kind', 'todo');
+
+    // The chef meant the sprouts as something to order: one tap.
+    await notes.nth(1).getByTestId('mise-preview-kind').click();
+    await expect(notes.nth(1)).toHaveAttribute('data-kind', 'todo');
+    await expect(notes.nth(1).getByTestId('mise-preview-kind')).toHaveText('☐ To do');
+    // Typing more keeps the switch.
+    await page.getByTestId('mise-draft').press('End');
+    await page.getByTestId('mise-draft').pressSequentially(' next note brunch special crab cake Benedict');
+    await expect(notes).toHaveCount(4);
+    await expect(notes.nth(1)).toHaveAttribute('data-kind', 'todo');
+    await expect(notes.nth(3)).toHaveAttribute('data-kind', 'idea');
+
+    await page.getByTestId('mise-save').click();
+    await expect(page.getByTestId('mise-preview')).toHaveCount(0);
+    await expect(page.getByTestId('mise-filter-todo')).toHaveText('To do (3)');
+    await expect(page.getByTestId('mise-filter-idea')).toHaveText('Ideas (1)');
+    await expect(page.getByTestId('mise-note').filter({ hasText: 'Let\'s add brussels sprouts' })).toHaveAttribute('data-kind', 'todo');
+  });
+
   test('typed notes; check off, flip, edit, filter, copy and clear', async ({ page, context }) => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     await openMise(page);
