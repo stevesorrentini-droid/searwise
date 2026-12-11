@@ -4,7 +4,7 @@ import { listIngredients } from '@/lib/ingredients';
 import { previousCount } from '@/lib/inventory';
 import { listCounts } from '@/lib/inventory-db';
 import { inventoryReport, inventoryTotals } from '@/lib/inventory-export';
-import { getAdminDb, userFromRequest } from '@/lib/server/auth';
+import { getAdminDb, userDb, userFromRequest } from '@/lib/server/auth';
 import { hasSearwisePro, ownVenue, PRO_ONLY } from '@/lib/server/pro';
 import { corsHeaders } from '@/lib/server/sister-cors';
 
@@ -32,12 +32,15 @@ export async function GET(req: Request) {
   if (!venueId) return reply(req, 404, { error: 'No kitchen counts for this venue in Searwise.' });
   if (!(await hasSearwisePro(db, user.id, venueId))) return reply(req, 402, { error: PRO_ONLY.inventory });
 
+  // Read as the person (their row rules), not with the secret key.
+  const asUser = userDb(req);
+  if (!asUser) return reply(req, 401, { error: 'Sign in first, then try again.' });
   try {
     const [counts, ingredients, dishes, venue] = await Promise.all([
-      listCounts(db, venueId),
-      listIngredients(db, venueId),
-      listDishes(db, venueId),
-      db.from('venues').select('name').eq('id', venueId).limit(1),
+      listCounts(asUser, venueId),
+      listIngredients(asUser, venueId),
+      listDishes(asUser, venueId),
+      asUser.from('venues').select('name').eq('id', venueId).limit(1),
     ]);
     const near = params.get('near');
     const count = near && !Number.isNaN(Date.parse(near)) ? closestCount(counts, near) : (counts[0] ?? null);

@@ -1,5 +1,5 @@
 import { ALL_UNITS, type Unit } from '@/lib/costing';
-import { errorResponse, getAdminDb, userFromRequest } from '@/lib/server/auth';
+import { errorResponse, getAdminDb, userDb, userFromRequest } from '@/lib/server/auth';
 import { getAnthropic, readVoiceCountWithAI } from '@/lib/server/invoice-ai';
 import { hasSearwisePro, ownVenue, PRO_ONLY } from '@/lib/server/pro';
 import { cleanVoiceRead, DAILY_VOICE_LIMIT, itemsForPrompt, MAX_TRANSCRIPT, VOICE_LOG_PREFIX, type VoiceItem } from '@/lib/voice-count';
@@ -33,8 +33,14 @@ export async function POST(req: Request) {
   if (transcript.length > MAX_TRANSCRIPT) return errorResponse(413, 'That count is too long for one go. Do the kitchen in sections.');
 
   // The ingredients come from the database, not the request: only the venue's own list can be matched.
-  const { data: rows, error } = await db.from('food_ingredients').select('id, name, category, area, pack_size, pack_unit').eq('venue_id', venueId);
-  if (error) return errorResponse(500, "Couldn't load your ingredients. Try again.");
+  // Read as the person (their row rules), not with the secret key.
+  const asUser = userDb(req);
+  if (!asUser) return errorResponse(401, 'Sign in first, then try again.');
+  const { data: rows, error } = await asUser.from('food_ingredients').select('id, name, category, area, pack_size, pack_unit').eq('venue_id', venueId);
+  if (error) {
+    console.error('Voice count: ingredients failed', error.message);
+    return errorResponse(500, "Couldn't load your ingredients. Try again.");
+  }
   const items: VoiceItem[] = (rows ?? []).map((r) => ({
     id: String(r.id),
     name: String(r.name),
