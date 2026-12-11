@@ -9,6 +9,7 @@ import YieldCalculator from '@/components/YieldCalculator';
 import { useKitchen } from '@/components/KitchenProvider';
 import { onOpenTab } from '@/lib/nav';
 import FoodMatrix from '@/components/FoodMatrix';
+import MiseView from '@/components/MiseView';
 
 const TABS = [
   { id: 'plate', label: 'Plate cost' },
@@ -17,6 +18,7 @@ const TABS = [
   { id: 'matrix', label: 'Food matrix' },
   { id: 'inventory', label: 'Inventory' },
   { id: 'yield', label: 'Yield test' },
+  { id: 'mise', label: 'Mise' },
 ] as const;
 
 type TabId = (typeof TABS)[number]['id'];
@@ -73,6 +75,8 @@ export default function Calculator() {
             <FoodMatrix />
           ) : t.id === 'inventory' ? (
             <InventoryView />
+          ) : t.id === 'mise' ? (
+            <MiseView />
           ) : (
             <YieldCalculator />
           )}

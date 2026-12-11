@@ -42,6 +42,8 @@ alter table public.pro_codes enable row level security;
 \i supabase/005_food_matrix.sql
 \i supabase/006_billing.sql
 \i supabase/006_billing.sql
+\i supabase/007_food_notes.sql
+\i supabase/007_food_notes.sql
 
 -- The server (service_role) logs one scan for each user
 set role service_role;
@@ -144,3 +146,23 @@ set role authenticated;
 select set_config('request.jwt.claim.sub','bbbbbbbb-0000-0000-0000-000000000002',false);
 insert into public.food_counts (venue_id, note) values ('bbbbbbbb-1111-0000-0000-000000000002', 'expired code');
 select 'B counts after the code ran out (expect 1)' as t, count(*) from public.food_counts;
+
+-- Mise notes (007): your own venue only, and only you see them.
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub','aaaaaaaa-0000-0000-0000-000000000001',false);
+insert into public.food_notes (venue_id, body, kind) values ('aaaaaaaa-1111-0000-0000-000000000001', 'Order shallots', 'todo');
+-- Into B's venue: EXPECT ERROR (row-level security)
+insert into public.food_notes (venue_id, body) values ('bbbbbbbb-1111-0000-0000-000000000002', 'sneaky');
+-- An empty note: EXPECT ERROR (check)
+insert into public.food_notes (venue_id, body) values ('aaaaaaaa-1111-0000-0000-000000000001', '');
+-- A made-up kind: EXPECT ERROR (check)
+insert into public.food_notes (venue_id, body, kind) values ('aaaaaaaa-1111-0000-0000-000000000001', 'x', 'grocery');
+update public.food_notes set done = true;
+select 'A notes, done (expect 1, true)' as t, count(*), bool_and(done) from public.food_notes;
+select set_config('request.jwt.claim.sub','bbbbbbbb-0000-0000-0000-000000000002',false);
+select 'B sees A notes (expect 0)' as t, count(*) from public.food_notes;
+update public.food_notes set body = 'changed';
+delete from public.food_notes;
+select set_config('request.jwt.claim.sub','aaaaaaaa-0000-0000-0000-000000000001',false);
+select 'A note untouched by B (expect Order shallots)' as t, body from public.food_notes;

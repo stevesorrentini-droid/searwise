@@ -3,7 +3,7 @@
  * Until PostHog is added to Searwise, track() does nothing; screens call it now so the events are
  * already in place when it's switched on.
  */
-export type SignInSource = 'header' | 'save_dish' | 'ingredients' | 'invoice' | 'inventory';
+export type SignInSource = 'header' | 'save_dish' | 'ingredients' | 'invoice' | 'inventory' | 'mise';
 
 type Events = {
   sign_in_opened: { from: SignInSource };
@@ -33,6 +33,8 @@ type Events = {
   checkout_returned: { result: 'success' | 'cancelled' };
   upgrade_clicked: { product: string };
   billing_portal_opened: { product: string };
+  mise_listening: Record<string, never>;
+  mise_saved: { notes: number; todos: number; signed_in: boolean };
 };
 
 export function track<E extends keyof Events>(event: E, props: Events[E]): void {

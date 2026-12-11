@@ -91,7 +91,7 @@ export type Sent = { method: string; url: string; body: unknown };
  */
 export async function mockTable(
   page: Page,
-  table: 'food_ingredients' | 'food_dishes' | 'food_counts' | 'food_deliveries',
+  table: 'food_ingredients' | 'food_dishes' | 'food_counts' | 'food_deliveries' | 'food_notes',
   rows: Record<string, unknown>[],
 ) {
   const sent: Sent[] = [];
@@ -131,8 +131,12 @@ export async function mockTable(
       return route.fulfill({ json: single ? row : [row] });
     }
     if (req.method() === 'DELETE') {
-      const at = rows.findIndex((r) => r.id === id);
-      if (at >= 0) rows.splice(at, 1);
+      // id=eq.x, or id=in.(x,y) for several at once.
+      const ids = id?.startsWith('in.(') ? id.slice(4, -1).split(',').map((x) => x.replace(/"/g, '')) : [id];
+      for (const one of ids) {
+        const at = rows.findIndex((r) => r.id === one);
+        if (at >= 0) rows.splice(at, 1);
+      }
       return route.fulfill({ status: 204 });
     }
     return route.fulfill({ status: 204 });
