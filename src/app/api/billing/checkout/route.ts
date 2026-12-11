@@ -1,7 +1,7 @@
 import { checkoutParams, priceIdFor, venueBilling, type SubRow } from '@/lib/billing';
 import { errorResponse, getAdminDb, userFromRequest } from '@/lib/server/auth';
 import { ownVenue } from '@/lib/server/pro';
-import { getStripe, NOT_SET_UP, siteOrigin } from '@/lib/server/stripe';
+import { getStripe, isMissingCustomer, NOT_SET_UP, siteOrigin } from '@/lib/server/stripe';
 
 /** Starts a Stripe Checkout for Searwise Pro or the bundle, for one venue, and returns its URL. */
 export async function POST(req: Request) {
@@ -28,19 +28,28 @@ export async function POST(req: Request) {
   if (billing.searwise) return errorResponse(409, 'This venue already has Searwise Pro.');
   if (billing.shakewiseOnly) return errorResponse(409, 'This venue has Shakewise Pro: add Searwise to it instead, so you pay once.');
 
+  const params = (existingCustomerId: string | null | undefined) =>
+    checkoutParams({
+      product,
+      priceId,
+      userId: user.id,
+      venueId,
+      email: user.email,
+      existingCustomerId,
+      hadSubscription: billing.hadAny,
+      origin: siteOrigin(req),
+    });
   try {
-    const session = await stripe.checkout.sessions.create(
-      checkoutParams({
-        product,
-        priceId,
-        userId: user.id,
-        venueId,
-        email: user.email,
-        existingCustomerId: rows[0]?.stripe_customer_id,
-        hadSubscription: billing.hadAny,
-        origin: siteOrigin(req),
-      }),
-    );
+    const saved = rows.find((r) => r.stripe_customer_id)?.stripe_customer_id;
+    let session;
+    try {
+      session = await stripe.checkout.sessions.create(params(saved));
+    } catch (err) {
+      // The saved customer is from another Stripe mode or was deleted: start with a fresh one.
+      if (!saved || !isMissingCustomer(err)) throw err;
+      console.warn('Saved Stripe customer not found; starting checkout with a new one');
+      session = await stripe.checkout.sessions.create(params(null));
+    }
     if (!session.url) throw new Error('Stripe returned no checkout URL');
     return Response.json({ url: session.url });
   } catch (err) {
