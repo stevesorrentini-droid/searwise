@@ -102,3 +102,55 @@ export async function readInvoiceWithAI(ai: Anthropic, file: { base64: string; m
   });
   return invoiceFromResponse(message as unknown as Parameters<typeof invoiceFromResponse>[0]);
 }
+
+const VOICE_SYSTEM = `You turn a cook's spoken kitchen inventory count into numbers. The text came from speech-to-text on a phone, so expect misheard words, missing punctuation and run-on sentences ("chicken thighs three cases ten pounds heavy cream two"). Match each item to the kitchen's ingredient list below. Each ingredient is bought in a pack (a case, bag, box, tub or single item) shown as "pack: 40 lb", "pack: 24 each" and so on.
+
+Rules:
+- One entry each time an item is counted. If the same item is counted twice (say, in the walk-in and on the line), give two entries; they are added up later.
+- heard: the words for that item and its amount, as spoken (fix nothing).
+- match: the id of the ingredient it clearly is, from the list. Short names and kitchen words count ("thighs" is Chicken thighs, "cream" is Heavy cream when there's only one cream, "EVOO" is olive oil, "romaine" matches Romaine hearts). Speech-to-text mistakes count when the item is obvious ("hollow peenos" for jalapeños). Use an empty string when it isn't on the list or two ingredients could match; never invent an id.
+- full: the number of whole, unopened packs (cases, bags, boxes, tubs). "Three cases" = 3. A fraction of a pack can go here too: "two and a half cases" = 2.5, "half a case" = 0.5.
+- loose and loose_unit: what's in the open pack when it's said as an amount ("ten pounds", "eight each", "a quart and a half"). loose is the number, loose_unit is the unit said: oz, lb, g, kg, floz, cup, qt, gal, ml, L or each. "A dozen" eggs is 12 each. When the cook gives a bare number for an item bought by weight or count ("romaine six"), and it is clearly whole packs, put it in full. When there's no open amount, loose 0 and loose_unit null.
+- "Empty", "none", "out", "eighty-sixed" or "zero" means full 0, loose 0.
+- note: a few plain words when something is unclear (e.g. "two items could match", "unit unclear"). Empty otherwise.`;
+
+const VOICE_SCHEMA = {
+  type: 'object',
+  properties: {
+    lines: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          heard: { type: 'string' },
+          match: { type: 'string' },
+          full: { type: 'number' },
+          loose: { type: 'number' },
+          loose_unit: { anyOf: [{ type: 'string', enum: ['oz', 'lb', 'g', 'kg', 'floz', 'cup', 'qt', 'gal', 'ml', 'L', 'each'] }, { type: 'null' }] },
+          note: { type: 'string' },
+        },
+        required: ['heard', 'match', 'full', 'loose', 'loose_unit', 'note'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['lines'],
+  additionalProperties: false,
+} as const;
+
+/** Reads a spoken kitchen count (as text) against the venue's ingredient list. */
+export async function readVoiceCountWithAI(ai: Anthropic, transcript: string, itemList: string): Promise<unknown> {
+  const message = await ai.messages.create({
+    model: process.env.INVOICE_AI_MODEL || DEFAULT_INVOICE_MODEL,
+    max_tokens: 12000,
+    system: VOICE_SYSTEM,
+    output_config: { format: { type: 'json_schema', schema: VOICE_SCHEMA } },
+    messages: [
+      {
+        role: 'user',
+        content: [{ type: 'text', text: `The kitchen's ingredients (id | name | category | where it's kept | pack):\n${itemList || '(none yet)'}\n\nThe spoken count:\n\n${transcript}` }],
+      },
+    ],
+  });
+  return invoiceFromResponse(message as unknown as Parameters<typeof invoiceFromResponse>[0]);
+}

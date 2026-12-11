@@ -197,16 +197,19 @@ test.describe('Finding the upload', () => {
 });
 
 test.describe('Download a count', () => {
-  test('Excel and PDF files, named for the venue and day', async ({ page }) => {
+  test('the whole report, as Excel and PDF, named for the venue and day', async ({ page }) => {
     await setup(page, { counts: [structuredClone(LAST_COUNT)] });
     await expect(page.getByTestId('report-date')).toHaveText('Count of Dec 1, 2026');
+    // No bar counts in Shakewise: no bar + kitchen download.
+    await expect(page.getByTestId('export-both')).toHaveCount(0);
 
     const [excel] = await Promise.all([page.waitForEvent('download'), page.getByTestId('export-excel').click()]);
     expect(excel.suggestedFilename()).toBe('Searwise count - Test Kitchen - 2026-12-01.xlsx');
-    const [sheet] = readXlsx(new Uint8Array(readFileSync(await excel.path())));
-    expect(sheet.rows[1]).toEqual(['Test Kitchen']);
-    expect(sheet.rows[6]).toEqual(['Walk-in cooler', 'Chicken breast', 'Meat and poultry', '40 lb', '2', '10', 'lb', '90', '129.6', '291.6']);
-    expect(sheet.rows[8].at(-1)).toBe('328.35');
+    const sheets = readXlsx(new Uint8Array(readFileSync(await excel.path())));
+    expect(sheets.map((s) => s.name)).toEqual(['Summary', 'Count', 'Value by category', 'Order list']);
+    expect(sheets[0].rows[0]).toEqual(['Searwise · Kitchen inventory']);
+    expect(sheets[0].rows[1]).toEqual(['Test Kitchen · Tue, Dec 1, 2026']);
+    expect(sheets[1].rows).toContainEqual(['Chicken breast', 'Meat and poultry', '40 lb', '2', '10', '90', 'lb', '129.6', '291.6', '3']);
 
     const [pdf] = await Promise.all([page.waitForEvent('download'), page.getByTestId('export-pdf').click()]);
     expect(pdf.suggestedFilename()).toBe('Searwise count - Test Kitchen - 2026-12-01.pdf');
@@ -220,12 +223,70 @@ test.describe('Download a count', () => {
     await setup(page, { counts: [structuredClone(LAST_COUNT)] });
     const [popup] = await Promise.all([page.waitForEvent('popup'), page.getByTestId('export-sheets').click()]);
     expect(popup.url()).toContain('sheets.new');
-    await expect(page.getByTestId('export-message')).toHaveText(
-      'Copied 12 rows. A new Google Sheet is opening: click cell A1 and paste (Ctrl+V, or ⌘V on a Mac).',
-    );
+    await expect(page.getByTestId('export-message')).toContainText('A new Google Sheet is opening: click cell A1 and paste (Ctrl+V, or ⌘V on a Mac).');
     const pasted = await page.evaluate(() => navigator.clipboard.readText());
-    expect(pasted.split('\n')[5]).toBe('Area\tItem\tCategory\tPack\tFull packs\tOpen\tUnit\tOn hand\tPrice per pack\tValue');
-    expect(pasted).toContain('Walk-in cooler\tChicken breast\tMeat and poultry\t40 lb\t2\t10\tlb\t90\t129.6\t291.6');
+    expect(pasted.split('\n')[0]).toBe('Searwise · Kitchen inventory');
+    expect(pasted).toContain('Item\tCategory\tPack\tFull packs\tOpen\tOn hand\tUnit\tPrice per pack\tValue\tPar (packs)\tReceived (packs)');
+    expect(pasted).toContain('Chicken breast\tMeat and poultry\t40 lb\t2\t10\t90\tlb\t129.6\t291.6\t3');
+  });
+});
+
+test.describe('Bar + kitchen in one file', () => {
+  const BAR = {
+    report: {
+      title: 'Inventory',
+      subtitle: 'Test Kitchen',
+      fileName: 'shakewise-inventory-2026-12-01',
+      summary: [['Count date', 'Tue, Dec 1, 2026']],
+      sections: [
+        {
+          title: 'Count',
+          columns: [{ header: 'Bottle', kind: 'text', width: 28 }, { header: 'Value', kind: 'money', width: 11 }],
+          rows: [{ heading: 'Spirits · Vodka' }, ["Tito's Handmade Vodka", 54]],
+          total: ['Total', 54],
+        },
+      ],
+    },
+    totals: { countedAt: '2026-12-01T23:00:00Z', previousAt: null, onHand: 54, toOrder: 0, orderItems: 0, used: null, explained: null, unaccounted: null },
+  };
+  const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
+
+  test('with a bar count in Shakewise, both go into one file, bar first', async ({ page }) => {
+    const asked: { url: string; auth?: string; venue?: string }[] = [];
+    await page.route('https://www.shakewise.app/api/report/inventory**', (route) => {
+      const req = route.request();
+      if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+      asked.push({ url: req.url(), auth: req.headers()['authorization'], venue: req.headers()['x-shakewise-venue'] });
+      return route.fulfill({ json: BAR, headers: cors });
+    });
+    await mockTable(page, 'inventory_counts', [{ counted_at: '2026-12-01T23:00:00Z', venue_id: TEST_VENUE.id }]);
+    await setup(page, { counts: [structuredClone(LAST_COUNT)] });
+
+    await expect(page.getByTestId('export-both')).toContainText('With your Shakewise bar count, in one file.');
+    const [excel] = await Promise.all([page.waitForEvent('download'), page.getByTestId('export-both-excel').click()]);
+    expect(excel.suggestedFilename()).toBe('Bar and kitchen inventory - Test Kitchen - 2026-12-01.xlsx');
+    expect(asked).toHaveLength(1);
+    expect(asked[0].url).toContain(`near=${encodeURIComponent('2026-12-01T17:00:00Z')}`);
+    expect(asked[0].auth).toMatch(/^Bearer .+/);
+    expect(asked[0].venue).toBe(TEST_VENUE.id);
+
+    const sheets = readXlsx(new Uint8Array(readFileSync(await excel.path())));
+    expect(sheets.map((s) => s.name)).toEqual(['Summary', 'Overview', 'Bar · Count', 'Kitchen · Count', 'Kitchen · Value by category', 'Kitchen · Order list']);
+    expect(sheets[0].rows[0]).toEqual(['Shakewise + Searwise · Bar and kitchen inventory']);
+    expect(sheets[1].rows).toContainEqual(['On hand', '54', '328.35', '382.35']);
+    expect(sheets[2].rows).toContainEqual(["Tito's Handmade Vodka", '54']);
+  });
+
+  test('if Shakewise can’t send the bar count, it says why', async ({ page }) => {
+    await page.route('https://www.shakewise.app/api/report/inventory**', (route) =>
+      route.request().method() === 'OPTIONS'
+        ? route.fulfill({ status: 204, headers: cors })
+        : route.fulfill({ status: 402, json: { error: 'Inventory is part of Shakewise Pro.' }, headers: cors }),
+    );
+    await mockTable(page, 'inventory_counts', [{ counted_at: '2026-12-01T23:00:00Z', venue_id: TEST_VENUE.id }]);
+    await setup(page, { counts: [structuredClone(LAST_COUNT)] });
+    await page.getByTestId('export-both-pdf').click();
+    await expect(page.getByTestId('export-error')).toHaveText('Inventory is part of Shakewise Pro.');
   });
 });
 
@@ -236,5 +297,18 @@ test.describe('The import endpoints', () => {
     expect(await read.json()).toEqual({ error: 'Sign in first, then try again.' });
     const sheet = await request.post('/api/inventory/sheet', { data: { link: 'https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/edit' } });
     expect(sheet.status()).toBe(401);
+  });
+});
+
+test.describe('The kitchen report endpoint (for Shakewise)', () => {
+  test('needs a sign-in, and only Shakewise’s pages may read it from another site', async ({ request }) => {
+    const res = await request.get('/api/report/inventory', { headers: { origin: 'https://www.shakewise.app' } });
+    expect(res.status()).toBe(401);
+    expect(res.headers()['access-control-allow-origin']).toBe('https://www.shakewise.app');
+    const other = await request.fetch('/api/report/inventory', { method: 'OPTIONS', headers: { origin: 'https://evil.example' } });
+    expect(other.status()).toBe(204);
+    expect(other.headers()['access-control-allow-origin']).toBeUndefined();
+    const voice = await request.post('/api/inventory/voice', { data: { transcript: 'chicken two cases' } });
+    expect(voice.status()).toBe(401);
   });
 });

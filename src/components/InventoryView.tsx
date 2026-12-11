@@ -30,6 +30,7 @@ import CountExport from './CountExport';
 import InventoryImport from './InventoryImport';
 import { ProGate } from './Upgrade';
 import { UploadIcon } from './UploadInventoryCard';
+import VoiceCount from './VoiceCount';
 import { useKitchen } from './KitchenProvider';
 import { useVenue } from './VenueProvider';
 import { DecimalInput, ErrorText, Field, Stat, inputClass } from './ui';
@@ -52,7 +53,19 @@ function today(): string {
 const dateText = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
 /** One count's results: value, what to order, and (from the second count on) usage and variance. */
-function CountReport({ count, counts, venueName, onDelete }: { count: FoodCount; counts: FoodCount[]; venueName: string; onDelete: () => Promise<void> }) {
+function CountReport({
+  count,
+  counts,
+  venueName,
+  venueId,
+  onDelete,
+}: {
+  count: FoodCount;
+  counts: FoodCount[];
+  venueName: string;
+  venueId: string | null;
+  onDelete: () => Promise<void>;
+}) {
   const { ingredients, dishes } = useKitchen();
   const [confirming, setConfirming] = useState(false);
   const [deleteError, setDeleteError] = useState('');
@@ -75,7 +88,7 @@ function CountReport({ count, counts, venueName, onDelete }: { count: FoodCount;
         {count.note && <p className="text-sm text-muted">{count.note}</p>}
       </div>
 
-      <CountExport count={count} venueName={venueName} />
+      <CountExport count={count} previous={previous} venueName={venueName} venueId={venueId} />
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         <Stat label="On hand" value={formatMoney(value.total)} testId="report-value" />
@@ -335,6 +348,15 @@ function InventoryScreen() {
           For each item, count the full cases or packs, then how much is left in the open one. {view.hasPrevious && 'Received is what came in since your last count, from scanned invoices; fix it if anything came in another way.'}
         </p>
 
+        <VoiceCount
+          venueId={venueId}
+          items={view.lines.map((l) => ({ id: l.ingredientId, name: l.name, category: l.category, area: l.area, packSize: l.packSize, packUnit: l.packUnit }))}
+          onApply={(totals) => {
+            const byItem = new Map(totals.map((t) => [t.itemId, t]));
+            setView({ ...view, lines: view.lines.map((l) => (byItem.has(l.ingredientId) ? { ...l, full: byItem.get(l.ingredientId)!.full, loose: byItem.get(l.ingredientId)!.loose } : l)) });
+          }}
+        />
+
         {byArea(view.lines).map((group) => (
           <div key={group.label} className="flex flex-col gap-2">
             <h3 className="text-xs uppercase tracking-wider text-copper" data-testid="count-area">
@@ -468,7 +490,7 @@ function InventoryScreen() {
         </p>
       )}
 
-      {openCount && <CountReport key={openCount.id} count={openCount} counts={counts} venueName={venueName} onDelete={() => remove(openCount.id)} />}
+      {openCount && <CountReport key={openCount.id} count={openCount} counts={counts} venueName={venueName} venueId={venueId} onDelete={() => remove(openCount.id)} />}
 
       {counts.length > 1 && (
         <div>

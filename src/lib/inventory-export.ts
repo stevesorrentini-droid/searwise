@@ -1,44 +1,16 @@
 /**
- * A saved count as a table, for Excel, PDF and Google Sheets. One builder makes the rows, so the
- * three downloads always agree. Pure functions, unit-tested; the files are made in the browser.
+ * A saved count as a report, for Excel, PDF and Google Sheets (export-files.ts writes the files).
+ * One builder makes every table, so the three downloads always agree, and the report has the same
+ * shape as Shakewise's, so a bar count and a kitchen count can go into one file (combined-report.ts).
+ * Pure functions, unit-tested.
  */
 import { UNIT_LABELS } from './costing';
 import { CATEGORY_LABELS } from './ingredients';
-import { byArea, countValue, lineValue, onHand, type FoodCount } from './inventory';
-import type { XlsxSheet } from './table-files';
-
-export interface ExportTable {
-  title: string;
-  /** "Test Kitchen · Counted Dec 1, 2026 · Monday close" */
-  details: string[];
-  header: string[];
-  /** Area name rows (a single cell) between the item rows. */
-  body: ExportRow[];
-  total: number;
-  byCategory: { label: string; value: number }[];
-  /** Received is shown only when something was received. */
-  withReceived: boolean;
-}
-
-export type ExportRow =
-  | { kind: 'area'; label: string }
-  | {
-      kind: 'item';
-      area: string;
-      name: string;
-      category: string;
-      pack: string;
-      full: number;
-      open: number;
-      unit: string;
-      onHand: number;
-      received: number;
-      price: number;
-      value: number;
-    };
-
-const r2 = (n: number) => Math.round(n * 100) / 100;
-const r4 = (n: number) => Math.round(n * 10000) / 10000;
+import { byArea, countValue, expectedUsage, lineValue, onHand, orderList, summarizeVariance, usageBetween, variance, type FoodCount } from './inventory';
+import type { Dish } from './dishes';
+import type { Ingredient } from './ingredients';
+import type { InventoryTotals } from './combined-report';
+import { col, longDate, pct, round, usd, type Report, type ReportCell, type ReportRow, type ReportSection } from './export-report';
 
 /** "Dec 1, 2026" in the browser's own time zone. */
 export function countDateText(iso: string): string {
@@ -51,110 +23,172 @@ export function countDay(iso: string): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-export function exportTable(count: FoodCount, venueName: string): ExportTable {
-  const withReceived = count.lines.some((l) => l.received > 0);
-  const body: ExportRow[] = [];
-  for (const group of byArea(count.lines)) {
-    body.push({ kind: 'area', label: group.label });
-    for (const l of group.lines) {
-      const packs = onHand(l);
-      body.push({
-        kind: 'item',
-        area: group.label,
-        name: l.name,
-        category: CATEGORY_LABELS[l.category] ?? 'Other',
-        pack: `${l.packSize} ${UNIT_LABELS[l.packUnit]}`,
-        full: r4(l.full),
-        open: r4(l.loose),
-        unit: UNIT_LABELS[l.packUnit],
-        onHand: r4(packs * l.packSize),
-        received: r4(l.received),
-        price: r2(l.price),
-        value: r2(lineValue(l)),
-      });
-    }
-  }
-  const value = countValue(count.lines);
-  const details = [venueName, `Counted ${countDateText(count.countedAt)}`, count.note].filter(Boolean);
-  return {
-    title: 'Inventory count',
-    details,
-    header: ['Area', 'Item', 'Category', 'Pack', 'Full packs', 'Open', 'Unit', 'On hand', ...(withReceived ? ['Received (packs)'] : []), 'Price per pack', 'Value'],
-    body,
-    total: r2(value.total),
-    byCategory: value.byCategory.map((c) => ({ label: c.label, value: r2(c.value) })),
-    withReceived,
-  };
-}
-
-/** The item rows as plain cells, in header order. */
-function itemCells(row: Extract<ExportRow, { kind: 'item' }>, withReceived: boolean): (string | number)[] {
-  return [row.area, row.name, row.category, row.pack, row.full, row.open, row.unit, row.onHand, ...(withReceived ? [row.received] : []), row.price, row.value];
-}
-
-/** The count as an Excel sheet: details on top, a frozen header with filters, the total as a SUM. */
-export function countSheet(table: ExportTable): XlsxSheet {
-  const rows: XlsxSheet['rows'] = [[table.title], ...table.details.map((d) => [d]), []];
-  const headerRow = rows.length;
-  rows.push(table.header);
-  const firstItem = rows.length + 1;
-  for (const row of table.body) if (row.kind === 'item') rows.push(itemCells(row, table.withReceived));
-  const lastItem = rows.length;
-  const valueCol = String.fromCharCode(64 + table.header.length);
-  const totalRow = rows.length;
-  rows.push([
-    'Total',
-    ...Array(table.header.length - 2).fill(null),
-    { formula: lastItem >= firstItem ? `SUM(${valueCol}${firstItem}:${valueCol}${lastItem})` : '0', value: table.total },
-  ]);
-  rows.push([]);
-  for (const c of table.byCategory) rows.push(['By category', c.label, ...Array(table.header.length - 3).fill(null), c.value]);
-
-  const n = table.header.length;
-  const columns: XlsxSheet['columns'] = [
-    { width: 20 },
-    { width: 32 },
-    { width: 18 },
-    { width: 12 },
-    { width: 11, format: 'number' },
-    { width: 9, format: 'number' },
-    { width: 8 },
-    { width: 11, format: 'number' },
-    ...(table.withReceived ? [{ width: 15, format: 'number' as const }] : []),
-    { width: 14, format: 'money' },
-    { width: 13, format: 'money' },
-  ];
-  return {
-    name: 'Inventory count',
-    columns: columns.slice(0, n),
-    rows,
-    boldRows: [0, headerRow, totalRow],
-    headerRow,
-  };
-}
-
-/** The count as tab-separated text, to paste into a new Google Sheet. */
-export function countRowsForPaste(table: ExportTable): (string | number)[][] {
-  const rows: (string | number)[][] = [[table.title], ...table.details.map((d) => [d]), [], table.header];
-  for (const row of table.body) if (row.kind === 'item') rows.push(itemCells(row, table.withReceived));
-  rows.push(['Total', ...Array(table.header.length - 2).fill(''), table.total]);
-  rows.push([]);
-  for (const c of table.byCategory) rows.push(['By category', c.label, ...Array(table.header.length - 3).fill(''), c.value]);
-  return rows;
-}
-
 /** "Searwise count - Test Kitchen - 2026-12-01" (letters, digits, spaces and . _ - only). */
 export function exportFileName(count: FoodCount, venueName: string): string {
   const venue = venueName.normalize('NFKD').replace(/[^\p{L}\p{N} ._-]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
   return ['Searwise count', venue, countDay(count.countedAt)].filter(Boolean).join(' - ');
 }
 
-/** "$1,234.50" for the PDF. */
-export function money(n: number): string {
-  return n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+
+export type { InventoryTotals };
+
+export function inventoryTotals(count: FoodCount, previous: FoodCount | null, ingredients: Ingredient[], dishes: Dish[]): InventoryTotals {
+  const orders = orderList(count.lines, new Map(ingredients.map((i) => [i.id, i.par])));
+  const withSales = count.sales.some((s) => s.sold > 0);
+  const totals: InventoryTotals = {
+    countedAt: count.countedAt,
+    previousAt: previous?.countedAt ?? null,
+    onHand: round(countValue(count.lines).total, 2),
+    toOrder: round(orders.reduce((s, o) => s + o.cost, 0), 2),
+    orderItems: orders.length,
+    used: null,
+    explained: null,
+    unaccounted: null,
+  };
+  if (previous) {
+    const summary = summarizeVariance(usageBetween(previous, count), expectedUsage(count.sales, dishes, ingredients));
+    totals.used = round(summary.usedValue, 2);
+    if (withSales) {
+      totals.explained = round(summary.expectedValue, 2);
+      totals.unaccounted = round(summary.gapValue, 2);
+    }
+  }
+  return totals;
 }
 
-/** 2.5 -> "2.5", 3 -> "3", 0 -> "0": counts as a cook writes them. */
-export function qty(n: number): string {
-  return String(Math.round(n * 100) / 100);
+/** Everything in one count: the count by area, value, order list, and (with an earlier count) usage, variance and plates sold. */
+export function inventoryReport(count: FoodCount, previous: FoodCount | null, ingredients: Ingredient[], dishes: Dish[], venue = ''): Report {
+  const value = countValue(count.lines);
+  const parById = new Map(ingredients.map((i) => [i.id, i.par]));
+  const orders = orderList(count.lines, parById);
+  const orderTotal = orders.reduce((s, o) => s + o.cost, 0);
+  const totals = inventoryTotals(count, previous, ingredients, dishes);
+  const pack = (size: number, unit: keyof typeof UNIT_LABELS) => `${round(size, 3)} ${UNIT_LABELS[unit]}`;
+
+  const sections: ReportSection[] = [
+    {
+      title: 'Count',
+      note: 'Full packs are unopened cases, bags or boxes; Open is what is left in the open one. On hand is in the pack’s unit.',
+      columns: [
+        col('Item', 'text', 28),
+        col('Category', 'text', 16),
+        col('Pack', 'text', 11),
+        col('Full packs', 'units', 10),
+        col('Open', 'units', 8),
+        col('On hand', 'units', 9),
+        col('Unit', 'text', 6),
+        col('Price per pack', 'money', 13),
+        col('Value', 'money', 11),
+        col('Par (packs)', 'units', 10),
+        col('Received (packs)', 'units', 14),
+      ],
+      rows: byArea(count.lines).flatMap(({ label, lines }): ReportRow[] => [
+        { heading: label },
+        ...lines.map((l): ReportCell[] => [
+          l.name,
+          CATEGORY_LABELS[l.category] ?? 'Other',
+          pack(l.packSize, l.packUnit),
+          round(l.full),
+          round(l.loose),
+          round(onHand(l) * l.packSize),
+          UNIT_LABELS[l.packUnit],
+          round(l.price, 2),
+          round(lineValue(l), 2),
+          parById.get(l.ingredientId) ?? null,
+          l.received || null,
+        ]),
+      ]),
+      total: ['Total', null, null, null, null, null, null, null, round(value.total, 2), null, null],
+      empty: 'Nothing was counted.',
+    },
+    {
+      title: 'Value by category',
+      columns: [col('Category', 'text', 20), col('Items', 'count', 8), col('Value', 'money', 14)],
+      rows: value.byCategory.map((c) => [c.label, count.lines.filter((l) => (CATEGORY_LABELS[l.category] ?? 'Other') === c.label).length, round(c.value, 2)]),
+      total: ['Total', count.lines.length, round(value.total, 2)],
+    },
+    {
+      title: 'Order list',
+      note: orders.length ? 'Whole packs to get back to par, at current prices.' : undefined,
+      columns: [col('Item', 'text', 28), col('Pack', 'text', 11), col('On hand (packs)', 'units', 14), col('Par', 'units', 7), col('Order', 'count', 7), col('Est. cost', 'money', 12)],
+      rows: orders.map((o) => [o.name, pack(o.packSize, o.packUnit), round(o.onHand, 2), o.par, o.order, round(o.cost, 2)]),
+      total: orders.length ? ['Total', null, null, null, null, round(orderTotal, 2)] : undefined,
+      empty: [...parById.values()].some((p) => p) ? 'Everything is at or above par.' : 'No pars set yet. Set them on the Ingredients tab.',
+    },
+  ];
+
+  const summary: [string, string][] = [
+    ['Count date', longDate(count.countedAt)],
+    ['On hand', usd(value.total)],
+    ['Items counted', String(count.lines.length)],
+    ['Order list', orders.length ? `${orders.length} items, about ${usd(orderTotal)}` : 'Nothing below par'],
+  ];
+  if (count.note) summary.splice(1, 0, ['Note', count.note]);
+
+  if (previous) {
+    const usage = usageBetween(previous, count);
+    const expected = expectedUsage(count.sales, dishes, ingredients);
+    const withSales = count.sales.some((s) => s.sold > 0);
+    const usageById = new Map(usage.map((u) => [u.ingredientId, u]));
+    const gaps = variance(usage, expected).filter((v) => v.used !== 0 || v.expected !== 0);
+    const amount = (packs: number, size: number) => round(packs * size);
+    sections.push({
+      title: 'Usage and variance',
+      note: `Since ${longDate(previous.countedAt)}. Used = last count + received − this count, in each item’s unit. ${
+        withSales ? 'A positive gap is product that went out without a sale (waste, heavy portions, comps, theft).' : 'No plates sold were entered, so all use shows as a gap.'
+      }`,
+      columns: [
+        col('Item', 'text', 28),
+        col('Unit', 'text', 6),
+        col('Start', 'units', 9),
+        col('Received', 'units', 9),
+        col('End', 'units', 9),
+        col('Used', 'units', 9),
+        col('Sales explain', 'units', 12),
+        col('Gap', 'units', 9),
+        col('Gap $', 'money', 11),
+        col('Gap %', 'percent', 8),
+      ],
+      rows: gaps.map((g) => {
+        const u = usageById.get(g.ingredientId)!;
+        return [
+          g.name,
+          UNIT_LABELS[g.packUnit],
+          amount(u.start, g.packSize),
+          amount(u.received, g.packSize),
+          amount(u.end, g.packSize),
+          amount(g.used, g.packSize),
+          amount(g.expected, g.packSize),
+          amount(g.gap, g.packSize),
+          round(g.gapValue, 2),
+          g.gapPct,
+        ];
+      }),
+      total: ['Total', null, null, null, null, null, null, null, round(gaps.reduce((s, g) => s + g.gapValue, 0), 2), null],
+      empty: 'Nothing was used between the two counts.',
+    });
+    sections.push({
+      title: 'Plates sold',
+      note: withSales ? undefined : 'No plates sold were entered for this count.',
+      columns: [col('Dish', 'text', 30), col('Sold', 'count', 8)],
+      rows: count.sales.filter((s) => s.sold > 0).map((s) => [s.name || 'Untitled dish', s.sold]),
+    });
+    summary.push(['Used since last count', usd(totals.used ?? 0)]);
+    if (totals.explained !== null && totals.unaccounted !== null) {
+      summary.push(
+        ['Sales explain', usd(totals.explained)],
+        ['Unaccounted', `${usd(totals.unaccounted)}${(totals.used ?? 0) > 0 ? ` (${pct(Math.max(0, totals.unaccounted) / (totals.used as number))} of use)` : ''}`],
+      );
+    }
+  }
+
+  return {
+    brand: 'Searwise',
+    site: 'searwise.app',
+    title: 'Kitchen inventory',
+    subtitle: [venue, longDate(count.countedAt)].filter(Boolean).join(' · '),
+    fileName: exportFileName(count, venue),
+    summary,
+    sections,
+  };
 }
