@@ -27,7 +27,10 @@ type Events = {
   inventory_import_started: { kind: 'excel' | 'csv' | 'pdf' | 'photo' | 'google_sheets' };
   inventory_import_read: { via: 'sheet' | 'ai'; rows: number };
   inventory_imported: { lines: number; new_items: number; matched: number };
-  inventory_exported: { format: 'excel' | 'pdf' | 'google_sheets' };
+  inventory_exported: { format: 'excel' | 'pdf' | 'google_sheets'; combined?: boolean };
+  voice_count_listening: { keyboard: boolean };
+  voice_count_read: { lines: number; matched: number; seconds: number };
+  voice_count_applied: { items: number };
   matrix_checked: { allergens: number; from: 'plate' | 'matrix' };
   matrix_exported: { format: 'print' | 'pdf'; dishes: number };
   checkout_returned: { result: 'success' | 'cancelled' };

@@ -135,3 +135,55 @@ test.describe('Inventory', () => {
     expect(ingredientsSent[0]).toMatchObject({ method: 'POST', body: { name: 'Flour, all-purpose', area: 'dry' } });
   });
 });
+
+test.describe('Inventory by voice', () => {
+  test('say the count, check the matches, and it fills in the sheet', async ({ page }) => {
+    const sent: unknown[] = [];
+    await page.route('**/api/inventory/voice', (route) => {
+      sent.push(route.request().postDataJSON());
+      return route.fulfill({
+        json: {
+          lines: [
+            { id: 'v0', heard: 'chicken breast one case eight pounds', itemId: CHICKEN.id, full: 1, loose: 8, note: '' },
+            { id: 'v1', heard: 'rice half a bag', itemId: RICE.id, full: 0, loose: 12.5, note: '' },
+            { id: 'v2', heard: 'saffron a pinch', itemId: null, full: 0, loose: 0.1, note: '' },
+            { id: 'v3', heard: 'and two more lemons', itemId: null, full: 0, loose: 2, note: 'not sure which item' },
+          ],
+        },
+      });
+    });
+    await setup(page);
+    await page.getByTestId('count-start').click();
+
+    await expect(page.getByTestId('voice-count')).toBeVisible();
+    await page.getByTestId('voice-transcript').fill('Chicken breast one case eight pounds. Rice half a bag. Saffron a pinch. And two more lemons.');
+    await page.getByTestId('voice-read').click();
+
+    await expect(page.getByTestId('voice-review-summary')).toHaveText(
+      'Heard 4 items, 2 not matched to your ingredients. Check each one; anything left as “Not on my list” is skipped.',
+    );
+    expect(sent).toEqual([{ transcript: 'Chicken breast one case eight pounds. Rice half a bag. Saffron a pinch. And two more lemons.', venue: TEST_VENUE.id }]);
+    await expect(page.getByTestId('voice-review-amount')).toHaveText(['1 pack + 8 lb', '12.5 lb', '0.1 open', '2 open']);
+    // The cook fixes one match by hand.
+    await page.getByTestId('voice-review-match').nth(3).selectOption({ label: 'Lemons' });
+    await page.getByTestId('voice-review-apply').click();
+
+    await expect(page.getByTestId('voice-filled')).toHaveText('Filled in 3 items. Check them below, then save.');
+    await expect(line(page, 'Chicken breast').getByTestId('count-full')).toHaveValue('1');
+    await expect(line(page, 'Chicken breast').getByTestId('count-loose')).toHaveValue('8');
+    await expect(line(page, 'Jasmine rice').getByTestId('count-loose')).toHaveValue('12.5');
+    await expect(line(page, 'Lemons').getByTestId('count-loose')).toHaveValue('2');
+    // 1.2 × $129.60 + 0.5 × $24.50 + 2/115 × $42 = $155.52 + $12.25 + $0.73.
+    await expect(page.getByTestId('count-total')).toHaveText('$168.50');
+  });
+
+  test('a reading problem is explained, and the sheet is untouched', async ({ page }) => {
+    await page.route('**/api/inventory/voice', (route) => route.fulfill({ status: 429, json: { error: "That's 40 voice counts today, the daily limit. Count on the sheet for now." } }));
+    await setup(page);
+    await page.getByTestId('count-start').click();
+    await page.getByTestId('voice-transcript').fill('Chicken two cases');
+    await page.getByTestId('voice-read').click();
+    await expect(page.getByTestId('voice-error')).toHaveText("That's 40 voice counts today, the daily limit. Count on the sheet for now.");
+    await expect(line(page, 'Chicken breast').getByTestId('count-full')).toHaveValue('');
+  });
+});

@@ -57,6 +57,8 @@ export async function POST(req: Request) {
     .from('food_invoice_scans')
     .select('id', { count: 'exact', head: true })
     .eq('user_id', user.id)
+    // Voice counts have their own daily limit.
+    .not('media_type', 'like', 'voice:%')
     .gte('created_at', since);
   if (countError) {
     console.error('Read count failed', countError);
