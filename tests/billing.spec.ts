@@ -32,6 +32,44 @@ test.describe('Searwise Pro', () => {
     await expect(page.getByTestId('pro-gate')).toHaveCount(0);
   });
 
+  test('during the beta anyone can start paying early, with the trial', async ({ page }) => {
+    await signedIn(page, []);
+    const sent: unknown[] = [];
+    await page.route('**/api/billing/checkout', (route) => {
+      sent.push(route.request().postDataJSON());
+      return route.fulfill({ json: { url: '/?checkout=cancelled' } });
+    });
+    await openApp(page);
+    await expect(page.getByTestId('start-pro-panel')).toHaveCount(0);
+    await page.getByTestId('start-pro').click();
+    const panel = page.getByTestId('start-pro-panel');
+    await expect(panel).toContainText('Pro is free for everyone until Jan 1. Start your plan now to keep invoice scanning and inventory after that.');
+    await expect(panel.getByTestId('upgrade-searwise')).toHaveText('Searwise Pro: 30 days free, then $49/month per venue');
+    await expect(panel.getByTestId('upgrade-bundle')).toContainText('Searwise + Shakewise Pro: 30 days free, then $69/month per venue');
+    await expect(panel.getByTestId('trial-note')).toBeVisible();
+    await panel.getByTestId('upgrade-bundle').click();
+    await expect.poll(() => sent).toEqual([{ product: 'bundle', venueId: TEST_VENUE.id }]);
+    // Features stay open for everyone meanwhile.
+    await page.getByRole('tab', { name: 'Inventory' }).click();
+    await expect(page.getByTestId('pro-gate')).toHaveCount(0);
+  });
+
+  test('during the beta, a venue on Shakewise Pro can add Searwise early', async ({ page }) => {
+    await signedIn(page, [sub({ product: null })]);
+    await openApp(page);
+    await expect(page.getByTestId('start-pro')).toHaveText('Add Searwise to your plan');
+    await page.getByTestId('start-pro').click();
+    await expect(page.getByTestId('start-pro-panel').getByTestId('upgrade-add')).toHaveText('Add Searwise · $69/month per venue');
+  });
+
+  test('during the beta, a paid plan shows as Pro, with Manage billing', async ({ page }) => {
+    await signedIn(page, [sub({ status: 'trialing', current_period_end: '2027-01-10T12:00:00Z' })]);
+    await openApp(page);
+    await expect(page.getByTestId('plan-badge')).toHaveText('Pro · free trial until Jan 10, 2027');
+    await expect(page.getByTestId('manage-billing')).toBeVisible();
+    await expect(page.getByTestId('start-pro')).toHaveCount(0);
+  });
+
   test('on the free plan, inventory and invoice scanning show how to get Pro, with the trial', async ({ page }) => {
     await signedIn(page, []);
     const sent: unknown[] = [];
