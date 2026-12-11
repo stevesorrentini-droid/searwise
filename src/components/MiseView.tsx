@@ -27,6 +27,7 @@ interface Recognition {
   lang: string;
   start: () => void;
   stop: () => void;
+  abort?: () => void;
   onresult: ((e: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null;
   onend: (() => void) | null;
   onerror: ((e: { error: string }) => void) | null;
@@ -75,7 +76,9 @@ export default function MiseView() {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [reloads, setReloads] = useState(0);
   const [draft, setDraft] = useState('');
-  const [interim, setInterim] = useState('');
+  const draftRef = useRef('');
+  const [interim, setInterimState] = useState('');
+  const interimRef = useRef('');
   const [listening, setListening] = useState(false);
   const [micError, setMicError] = useState('');
   const [error, setError] = useState('');
@@ -83,8 +86,20 @@ export default function MiseView() {
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   const [copied, setCopied] = useState(false);
   const canListen = useSyncExternalStore(noSubscription, () => speechRecognition() !== null, () => false);
-  const recognition = useRef<Recognition | null>(null);
+  const listen = useRef<{ r: Recognition; base: string; startedAt: number; heardAny: boolean } | null>(null);
   const wantListening = useRef(false);
+  /** A dropped session that hasn't let go of the mic yet. Phones refuse a new one until it has. */
+  const releasing = useRef<Promise<void> | null>(null);
+
+  // The box's words, also kept in refs so a listening session always builds on the latest.
+  function putDraft(v: string) {
+    draftRef.current = v;
+    setDraft(v);
+  }
+  function setInterim(v: string) {
+    interimRef.current = v;
+    setInterimState(v);
+  }
 
   // Load: the tab's own notes when signed out; the venue's when signed in (moving any made as a guest).
   useEffect(() => {
@@ -122,8 +137,14 @@ export default function MiseView() {
 
   useEffect(() => {
     return () => {
+      const s = listen.current;
+      listen.current = null;
       wantListening.current = false;
-      recognition.current?.stop();
+      try {
+        s?.r.abort?.();
+      } catch {
+        // Already stopped.
+      }
     };
   }, []);
 
@@ -146,66 +167,133 @@ export default function MiseView() {
     [key],
   );
 
-  function startListening() {
+  /** Words from this listening session, added after what was in the box when it started. */
+  function joined(base: string, said: string): string {
+    if (!said) return base;
+    return base ? `${base}${/\s$/.test(base) ? '' : ' '}${said}` : said;
+  }
+
+  /**
+   * Starts one listening session. Every handler checks it's still the current session, so a
+   * stopped one that reports late (phones do) can't restart the mic or write into the box.
+   * Each session rebuilds its words from all its results: Chrome and Safari report them differently.
+   */
+  function begin(base: string, restarts: number): boolean {
     const SR = speechRecognition();
-    if (!SR) return;
-    setMicError('');
+    if (!SR) return false;
     const r = new SR();
     r.continuous = true;
     r.interimResults = true;
     r.lang = navigator.language || 'en-US';
+    const s = { r, base, startedAt: Date.now(), heardAny: false };
     r.onresult = (e) => {
-      let finalText = '';
+      if (listen.current !== s) return;
+      let finals = '';
       let pending = '';
-      for (let i = e.resultIndex; i < e.results.length; i++) {
+      for (let i = 0; i < e.results.length; i++) {
         const res = e.results[i];
-        if (res.isFinal) finalText += res[0].transcript;
-        else pending += res[0].transcript;
+        const t = (res[0]?.transcript ?? '').trim();
+        if (!t) continue;
+        if (res.isFinal) finals += (finals ? ' ' : '') + t;
+        else pending += (pending ? ' ' : '') + t;
       }
-      if (finalText) setDraft((t) => `${t}${t && !/\s$/.test(t) ? ' ' : ''}${finalText.trim()}`);
+      s.heardAny = true;
+      putDraft(joined(s.base, finals));
       setInterim(pending);
     };
     r.onerror = (e) => {
+      if (listen.current !== s) return;
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
         wantListening.current = false;
         setMicError('The microphone is blocked for this site. Allow it in your browser settings, or tap the mic on your keyboard and talk into the box.');
-      } else if (e.error !== 'no-speech') {
+      } else if (e.error !== 'no-speech' && e.error !== 'aborted') {
         setMicError("Listening stopped. Tap the mic again, or use your keyboard's mic in the box.");
       }
     };
     r.onend = () => {
+      if (listen.current !== s) return;
+      // Keep the last words heard, even if they never became final.
+      putDraft(joined(draftRef.current, interimRef.current));
       setInterim('');
-      // Phones stop listening after a pause; carry on until the chef taps stop.
-      if (wantListening.current) {
-        try {
-          r.start();
-          return;
-        } catch {
-          // Fall through to stopped.
-        }
-      }
+      listen.current = null;
+      // Phones stop listening after a pause: carry on in a new session until the chef taps stop,
+      // unless the mic keeps ending at once (then say so instead of trying forever).
+      const quick = !s.heardAny && Date.now() - s.startedAt < 1500;
+      const next = quick ? restarts + 1 : 0;
+      if (wantListening.current && next < 3 && begin(draftRef.current, next)) return;
+      if (wantListening.current && next >= 3) setMicError("The mic keeps stopping. Tap it again, or use your keyboard's mic in the box.");
+      wantListening.current = false;
       setListening(false);
     };
-    recognition.current = r;
-    wantListening.current = true;
+    listen.current = s;
     try {
       r.start();
-      setListening(true);
-      track('mise_listening', {});
+      return true;
     } catch {
+      listen.current = null;
+      return false;
+    }
+  }
+
+  /** Drops the current session at once (saving, typing, leaving): nothing more from it lands. */
+  function abandon() {
+    const s = listen.current;
+    listen.current = null;
+    wantListening.current = false;
+    if (s) {
+      s.r.onresult = null;
+      s.r.onerror = null;
+      const released = new Promise<void>((resolve) => {
+        s.r.onend = () => resolve();
+        // Some browsers never say; don't wait forever.
+        window.setTimeout(resolve, 1500);
+      });
+      const tracked: Promise<void> = released.then(() => {
+        if (releasing.current === tracked) releasing.current = null;
+      });
+      releasing.current = tracked;
+      try {
+        if (s.r.abort) s.r.abort();
+        else s.r.stop();
+      } catch {
+        // Already stopped.
+      }
+    }
+    setInterim('');
+    setListening(false);
+  }
+
+  async function startListening() {
+    abandon();
+    setMicError('');
+    wantListening.current = true;
+    setListening(true);
+    // Wait for the last session to let go of the mic, or this one gets refused.
+    if (releasing.current) await releasing.current;
+    if (!wantListening.current) return;
+    if (begin(draftRef.current, 0)) {
+      track('mise_listening', {});
+    } else {
+      wantListening.current = false;
+      setListening(false);
       setMicError("Couldn't start listening. Use your keyboard's mic in the box instead.");
     }
   }
 
+  /** The chef taps stop: the last words still arrive, then the session ends. */
   function stopListening() {
     wantListening.current = false;
-    recognition.current?.stop();
     setListening(false);
+    try {
+      listen.current?.r.stop();
+    } catch {
+      abandon();
+    }
   }
 
   async function save() {
-    if (listening) stopListening();
-    const said = `${draft} ${interim}`.trim();
+    const said = `${draftRef.current} ${interimRef.current}`.trim();
+    abandon();
     const parts = splitNotes(said);
     if (!parts.length) return;
     if (notes.length + parts.length > MAX_NOTES) {
@@ -221,7 +309,7 @@ export default function MiseView() {
       done: false,
       createdAt: new Date(now + (parts.length - i)).toISOString(),
     }));
-    setDraft('');
+    putDraft('');
     setInterim('');
     track('mise_saved', { notes: fresh.length, todos: fresh.filter((n) => n.kind === 'todo').length, signed_in: key !== 'guest' });
     await change([...fresh, ...notes], async () => {
@@ -278,7 +366,7 @@ export default function MiseView() {
           {canListen && (
             <button
               type="button"
-              onClick={listening ? stopListening : startListening}
+              onClick={listening ? stopListening : () => void startListening()}
               aria-pressed={listening}
               data-testid="mise-mic"
               className={
@@ -309,7 +397,9 @@ export default function MiseView() {
           maxLength={MAX_NOTE * 5}
           value={heard}
           onChange={(e) => {
-            setDraft(e.target.value);
+            // Typing while the mic is on: stop listening, so the two don't write over each other.
+            if (listen.current) abandon();
+            putDraft(e.target.value);
             setInterim('');
           }}
           onKeyDown={(e) => {
@@ -335,8 +425,8 @@ export default function MiseView() {
             <button
               type="button"
               onClick={() => {
-                setDraft('');
-                setInterim('');
+                abandon();
+                putDraft('');
               }}
               className="min-h-11 px-2 text-sm text-muted underline"
             >

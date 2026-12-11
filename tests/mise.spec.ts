@@ -1,9 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mockTable, openApp, signInAs, TEST_VENUE } from './helpers';
 
-/** A stand-in for the phone's speech-to-text that "hears" what it's given, then waits to be stopped. */
-async function fakeMicrophone(page: Page, heard: string[]) {
-  await page.addInitScript((phrases) => {
+/**
+ * A stand-in for the phone's speech-to-text. Each time the mic starts it "hears" the next list of
+ * phrases, reported the way Chrome does (every result so far, each time). Like a phone, it says it
+ * has ended a little late, after being stopped or aborted.
+ */
+async function fakeMicrophone(page: Page, sessions: string[][]) {
+  await page.addInitScript((queue) => {
     class FakeRecognition {
       continuous = false;
       interimResults = false;
@@ -11,19 +15,46 @@ async function fakeMicrophone(page: Page, heard: string[]) {
       onresult: ((e: unknown) => void) | null = null;
       onend: (() => void) | null = null;
       onerror: ((e: unknown) => void) | null = null;
+      private timers: number[] = [];
       start() {
+        // Like a phone: one session holds the mic at a time, until it has said it ended.
+        const holder = (window as unknown as { micHolder?: unknown }).micHolder;
+        if (holder && holder !== this) {
+          window.setTimeout(() => {
+            this.onerror?.({ error: 'audio-capture' });
+            this.onend?.();
+          }, 20);
+          return;
+        }
+        (window as unknown as { micHolder?: unknown }).micHolder = this;
+        const phrases = queue.shift() ?? [];
+        const results: { isFinal: boolean; 0: { transcript: string } }[] = [];
         phrases.forEach((p, i) =>
-          setTimeout(() => this.onresult?.({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: p } }] }), 40 * (i + 1)),
+          this.timers.push(
+            window.setTimeout(() => {
+              results.push({ isFinal: true, 0: { transcript: p } });
+              this.onresult?.({ resultIndex: i, results: [...results] });
+            }, 40 * (i + 1)),
+          ),
         );
       }
+      private ended() {
+        const w = window as unknown as { micHolder?: unknown };
+        if (w.micHolder === this) w.micHolder = undefined;
+        this.onend?.();
+      }
       stop() {
-        setTimeout(() => this.onend?.(), 10);
+        window.setTimeout(() => this.ended(), 300);
+      }
+      abort() {
+        this.timers.forEach((t) => clearTimeout(t));
+        window.setTimeout(() => this.ended(), 300);
       }
     }
     const w = window as unknown as { SpeechRecognition: unknown; webkitSpeechRecognition: unknown };
     w.SpeechRecognition = FakeRecognition;
     w.webkitSpeechRecognition = FakeRecognition;
-  }, heard);
+  }, sessions);
 }
 
 async function openMise(page: Page) {
@@ -36,7 +67,7 @@ const texts = (page: Page) => page.getByTestId('mise-text').allTextContents();
 
 test.describe('Mise', () => {
   test('talk into it: each thing said becomes a to-do or an idea', async ({ page }) => {
-    await fakeMicrophone(page, ['order more shallots next note', 'halibut special with brown butter and capers']);
+    await fakeMicrophone(page, [['order more shallots next note', 'halibut special with brown butter and capers']]);
     await openMise(page);
     await page.getByTestId('mise-mic').click();
     await expect(page.getByTestId('mise-status')).toHaveText('Listening… tap to stop.');
@@ -50,6 +81,43 @@ test.describe('Mise', () => {
     await expect(page.getByTestId('mise-note').last()).toHaveAttribute('data-kind', 'idea');
     await expect(page.getByTestId('mise-filter-todo')).toHaveText('To do (1)');
     await expect(page.getByTestId('mise-filter-idea')).toHaveText('Ideas (1)');
+  });
+
+  test('talk, save, then talk and save again: the mic works every time', async ({ page }) => {
+    await fakeMicrophone(page, [['order lemons'], ['burger night on Mondays'], ['call the fish guy']]);
+    await openMise(page);
+    for (const [said, total] of [
+      ['order lemons', 1],
+      ['burger night on Mondays', 2],
+      ['call the fish guy', 3],
+    ] as const) {
+      await page.getByTestId('mise-mic').click();
+      await expect(page.getByTestId('mise-draft')).toHaveValue(said);
+      await expect(page.getByTestId('mise-mic-error')).toHaveCount(0);
+      await page.getByTestId('mise-save').click();
+      await expect(page.getByTestId('mise-note')).toHaveCount(total);
+      await expect(page.getByTestId('mise-draft')).toHaveValue('');
+    }
+    // The stopped sessions ending late doesn't bring old words back or turn the mic on.
+    await page.waitForTimeout(500);
+    await expect(page.getByTestId('mise-draft')).toHaveValue('');
+    await expect(page.getByTestId('mise-status')).toHaveText('Tap the mic and talk, or type below.');
+    expect(await texts(page)).toEqual(['Call the fish guy', 'Order lemons', 'Burger night on Mondays']);
+  });
+
+  test('tap stop, then start again: new words go after the old ones', async ({ page }) => {
+    await fakeMicrophone(page, [['order lemons'], ['and limes']]);
+    await openMise(page);
+    await page.getByTestId('mise-mic').click();
+    await expect(page.getByTestId('mise-draft')).toHaveValue('order lemons');
+    await page.getByTestId('mise-mic').click();
+    await expect(page.getByTestId('mise-status')).toHaveText('Tap the mic and talk, or type below.');
+    // Start again right away, before the stopped session has said it ended.
+    await page.getByTestId('mise-mic').click();
+    await expect(page.getByTestId('mise-draft')).toHaveValue('order lemons and limes');
+    await page.waitForTimeout(500);
+    await expect(page.getByTestId('mise-status')).toHaveText('Listening… tap to stop.');
+    await expect(page.getByTestId('mise-mic-error')).toHaveCount(0);
   });
 
   test('typed notes; check off, flip, edit, filter, copy and clear', async ({ page, context }) => {
