@@ -39,6 +39,15 @@ test.describe('Mise: what was said becomes notes', () => {
     }
   });
 
+  test('kitchen phrasing: running out is a to-do, menu talk is an idea', () => {
+    for (const t of ["We're out of shallots", 'Low on heavy cream', 'Running low on fryer oil', 'The halibut is 86d', 'Need more quart containers', "Let's clean the hood vents", 'We should call the plumber']) {
+      expect(guessKind(t), t).toBe('todo');
+    }
+    for (const t of ["Let's add Brussels sprouts", "Let's add brussels sprouts with hot honey to the menu", 'Pumpkin soup for the fall menu', 'Crab cake Benedict for brunch', 'We could do a tasting night', 'Hot honey on the fried chicken']) {
+      expect(guessKind(t), t).toBe('idea');
+    }
+  });
+
   test('open to-dos first, then ideas, then done; newest first', () => {
     const n = (id: string, kind: Note['kind'], done: boolean, createdAt: string): Note => ({ id, text: id, kind, done, createdAt });
     const sorted = sortNotes([

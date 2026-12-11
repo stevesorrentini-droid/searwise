@@ -43,11 +43,25 @@ function tidy(text: string): string {
   return t ? t[0].toUpperCase() + t.slice(1) : '';
 }
 
-/** Is it something to do, or an idea? A guess the chef can flip with one tap. */
+/** Running out of something is always a to-do. */
+const STOCK = /\b(?:out of|ran out|running out|running low|low on|almost out|we're out|were out|86'?d|86ed|eighty[- ]?sixed|need more|needs more|short on)\b/i;
+/** "Let's…", "we should…": a to-do if a kitchen task follows, otherwise an idea. */
+const LETS = /^(?:let's|lets|let us|we should|we could|maybe we should|i want to|i'd like to|id like to)\s+/i;
+const TASK_VERB =
+  /^(?:order|reorder|call|text|email|buy|get|grab|pick up|prep|fix|clean|deep clean|check|ask|tell|book|schedule|send|pay|return|change|count|label|restock|sharpen|move|set up|reach out|follow up|update|print|post|train|hire|cancel|confirm|take out|thaw|pull|defrost)\b/i;
+/** Words that make it about the food or the menu: an idea, unless it plainly says to do something. */
+const IDEA_ANYWHERE = /\b(?:special|specials|menu|new dish|dish idea|recipe|pairing|plating|garnish|tasting|feature|flavor|flavour|twist|riff|seasonal|brunch|dessert|appetizer|app|side|sauce|idea)\b/i;
+
+/** Is it something to do, or an idea? A guess the chef sees, and can flip with one tap, before saving. */
 export function guessKind(text: string): NoteKind {
   const t = text.trim();
-  if (IDEA_LABEL.test(t) || IDEA_START.test(t)) return 'idea';
-  if (TODO_LABEL.test(t) || TODO_START.test(t) || TODO_ANYWHERE.test(t)) return 'todo';
+  if (IDEA_LABEL.test(t)) return 'idea';
+  if (TODO_LABEL.test(t) || STOCK.test(t) || TODO_START.test(t)) return 'todo';
+  if (IDEA_START.test(t)) return 'idea';
+  const rest = t.replace(LETS, '');
+  if (rest !== t) return TASK_VERB.test(rest) ? 'todo' : 'idea';
+  if (IDEA_ANYWHERE.test(t)) return 'idea';
+  if (TODO_ANYWHERE.test(t)) return 'todo';
   return 'idea';
 }
 
