@@ -2,12 +2,15 @@ import { expect, test, type Page } from '@playwright/test';
 import { mockTable, openApp, signInAs, TEST_VENUE } from './helpers';
 
 /**
- * A stand-in for the phone's speech-to-text. Each time the mic starts it "hears" the next list of
- * phrases, reported the way Chrome does (every result so far, each time). Like a phone, it says it
- * has ended a little late, after being stopped or aborted.
+ * A stand-in for the phone's speech-to-text that behaves like iPhone Safari:
+ * - only the first recognizer made on the page ever hears anything (later ones stay deaf),
+ * - the mic only turns on during a tap (a start() outside one is refused as not-allowed),
+ * - starting one that's already running throws, and it says it has ended a little late.
+ * Each start "hears" the next list of phrases, reported Chrome-style (every result so far, each time).
  */
 async function fakeMicrophone(page: Page, sessions: string[][]) {
   await page.addInitScript((queue) => {
+    const w = window as unknown as { made?: number; SpeechRecognition: unknown; webkitSpeechRecognition: unknown };
     class FakeRecognition {
       continuous = false;
       interimResults = false;
@@ -16,42 +19,55 @@ async function fakeMicrophone(page: Page, sessions: string[][]) {
       onend: (() => void) | null = null;
       onerror: ((e: unknown) => void) | null = null;
       private timers: number[] = [];
+      private running = false;
+      private ending = false;
+      private readonly deaf: boolean;
+      constructor() {
+        w.made = (w.made ?? 0) + 1;
+        this.deaf = w.made > 1;
+      }
       start() {
-        // Like a phone: one session holds the mic at a time, until it has said it ended.
-        const holder = (window as unknown as { micHolder?: unknown }).micHolder;
-        if (holder && holder !== this) {
-          window.setTimeout(() => {
-            this.onerror?.({ error: 'audio-capture' });
-            this.onend?.();
-          }, 20);
+        if (this.running) throw new DOMException('already started', 'InvalidStateError');
+        this.running = true;
+        this.ending = false;
+        if (!navigator.userActivation.isActive) {
+          this.later(() => this.onerror?.({ error: 'not-allowed' }), 20);
+          this.later(() => this.end(), 30);
           return;
         }
-        (window as unknown as { micHolder?: unknown }).micHolder = this;
+        if (this.deaf) return;
         const phrases = queue.shift() ?? [];
         const results: { isFinal: boolean; 0: { transcript: string } }[] = [];
         phrases.forEach((p, i) =>
-          this.timers.push(
-            window.setTimeout(() => {
-              results.push({ isFinal: true, 0: { transcript: p } });
-              this.onresult?.({ resultIndex: i, results: [...results] });
-            }, 40 * (i + 1)),
-          ),
+          this.later(() => {
+            results.push({ isFinal: true, 0: { transcript: p } });
+            this.onresult?.({ resultIndex: i, results: [...results] });
+          }, 40 * (i + 1)),
         );
       }
-      private ended() {
-        const w = window as unknown as { micHolder?: unknown };
-        if (w.micHolder === this) w.micHolder = undefined;
+      private later(fn: () => void, ms: number) {
+        this.timers.push(window.setTimeout(fn, ms));
+      }
+      private end() {
+        if (!this.running) return;
+        this.running = false;
+        this.ending = false;
         this.onend?.();
       }
+      // Stopping one that's already stopping does nothing more.
       stop() {
-        window.setTimeout(() => this.ended(), 300);
+        if (!this.running || this.ending) return;
+        this.ending = true;
+        window.setTimeout(() => this.end(), 300);
       }
       abort() {
         this.timers.forEach((t) => clearTimeout(t));
-        window.setTimeout(() => this.ended(), 300);
+        this.timers = [];
+        if (!this.running || this.ending) return;
+        this.ending = true;
+        window.setTimeout(() => this.end(), 100);
       }
     }
-    const w = window as unknown as { SpeechRecognition: unknown; webkitSpeechRecognition: unknown };
     w.SpeechRecognition = FakeRecognition;
     w.webkitSpeechRecognition = FakeRecognition;
   }, sessions);
