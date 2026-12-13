@@ -11,8 +11,10 @@ export const metadata: Metadata = {
 /** Who runs Searwise, and where to write. Steven runs it as a sole proprietor, as he does Shakewise. */
 const COMPANY = 'Steven Sorrentini';
 const CONTACT = 'stevesorrentini@gmail.com';
-const UPDATED = 'December 10, 2026';
-const BETA_ENDS_LABEL = 'January 1, 2027';
+const UPDATED = 'December 13, 2026';
+const BETA_ENDS_LABEL = 'December 14, 2026';
+/** Accounts from the beta were promised Pro free until January 1, so each has a pass (a Pro code row) to then. */
+const BETA_PASS_UNTIL_LABEL = 'January 1, 2027';
 
 /**
  * The terms of service, in plain words. Keep them true to how the app and billing actually work:
@@ -109,8 +111,9 @@ export default function TermsPage() {
           Searwise and Shakewise.
         </Item>
         <Item title="During the beta">
-          The beta runs until {BETA_ENDS_LABEL}. Until then, Pro features are free for signed-in accounts. From that day, Pro
-          needs a subscription or a Pro code. Nothing is charged unless you start a subscription yourself.
+          The free beta ended on {BETA_ENDS_LABEL}. Accounts that signed up during the beta keep Pro free until{' '}
+          {BETA_PASS_UNTIL_LABEL}. After that, Pro needs a subscription or a Pro code. Nothing is charged unless you start a
+          subscription yourself.
         </Item>
         <Item title="Pro codes">
           A Pro code gives one account Pro in both apps free for the number of days it comes with, with no card. Codes

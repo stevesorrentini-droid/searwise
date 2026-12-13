@@ -24,9 +24,9 @@ export const PRICES: Record<Product, { label: string; monthly: number; name: str
 /** Days of Pro free before the first charge. A card is taken at the start; cancel anytime before. */
 export const PRO_TRIAL_DAYS = 30;
 
-/** The free beta ends, and billing starts, at midnight Eastern on January 1, 2027 (as for Shakewise). */
-export const BETA_ENDS_AT = '2027-01-01T05:00:00Z';
-export const BETA_ENDS_SHORT = 'Jan 1';
+/** The free beta ends, and billing starts, at midnight Eastern on December 14, 2026 (as for Shakewise; moved up from January 1). */
+export const BETA_ENDS_AT = '2026-12-14T05:00:00Z';
+export const BETA_ENDS_SHORT = 'Dec 14';
 
 export const TRIAL_NOTE = `Card needed to start. You won't be charged for ${PRO_TRIAL_DAYS} days, and you can cancel anytime before then.`;
 

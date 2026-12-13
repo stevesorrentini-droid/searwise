@@ -27,7 +27,7 @@ test.describe('Searwise Pro', () => {
   test('during the beta everything is open, and the badge says until when', async ({ page }) => {
     await signedIn(page, []);
     await openApp(page);
-    await expect(page.getByTestId('plan-badge')).toHaveText('Pro · free during the beta, until Jan 1');
+    await expect(page.getByTestId('plan-badge')).toHaveText('Pro · free during the beta, until Dec 14');
     await page.getByRole('tab', { name: 'Inventory' }).click();
     await expect(page.getByTestId('pro-gate')).toHaveCount(0);
   });
@@ -43,7 +43,7 @@ test.describe('Searwise Pro', () => {
     await expect(page.getByTestId('start-pro-panel')).toHaveCount(0);
     await page.getByTestId('start-pro').click();
     const panel = page.getByTestId('start-pro-panel');
-    await expect(panel).toContainText('Pro is free for everyone until Jan 1. Start your plan now to keep invoice scanning and inventory after that.');
+    await expect(panel).toContainText('Pro is free for everyone until Dec 14. Start your plan now to keep invoice scanning and inventory after that.');
     await expect(panel.getByTestId('upgrade-searwise')).toHaveText('Searwise Pro: 30 days free, then $49/month per venue');
     await expect(panel.getByTestId('upgrade-bundle')).toContainText('Searwise + Shakewise Pro: 30 days free, then $69/month per venue');
     await expect(panel.getByTestId('trial-note')).toBeVisible();
@@ -153,8 +153,18 @@ test.describe('Searwise Pro', () => {
   test('a Pro code opens Pro with no subscription', async ({ page }) => {
     await signedIn(page, [], [{ pro_until: '2099-03-01T12:00:00Z' }]);
     await openApp(page, '/?billing=preview');
-    await expect(page.getByTestId('plan-badge')).toHaveText('Pro · free with your code until Mar 1, 2099');
+    await expect(page.getByTestId('plan-badge')).toHaveText('Pro · free until Mar 1, 2099');
     await expect(page.getByTestId('manage-billing')).toHaveCount(0);
+  });
+
+  test('after the beta, a beta pass gives Pro free until Jan 1, and the plans are still there to start early', async ({ page }) => {
+    await signedIn(page, [], [{ pro_until: '2027-01-01T05:00:00Z' }]);
+    await openApp(page, '/?billing=preview');
+    await expect(page.getByTestId('plan-badge')).toHaveText('Pro · free until Jan 1, 2027');
+    await page.getByTestId('start-pro').click();
+    await expect(page.getByTestId('start-pro-panel')).toContainText('Your Pro is free until Jan 1, 2027. Start your plan now to keep invoice scanning and inventory after that.');
+    await expect(page.getByTestId('upgrade-searwise')).toContainText('30 days free');
+    await expect(page.getByTestId('upgrade-bundle')).toBeVisible();
   });
 
   test('the payment routes need a sign-in', async ({ request }) => {
