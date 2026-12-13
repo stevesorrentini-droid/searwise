@@ -94,12 +94,14 @@ export function PlanBadge() {
   const [open, setOpen] = useState(false);
   if (!plan || plan === 'loading') return <Message />;
   // During the beta Pro is free for everyone, and anyone can start paying early to keep it after.
-  if (plan === 'beta' && !billing.searwise) {
+  // After it, Pro from a code (or a beta pass) works the same way, until the code runs out.
+  const codeFree = plan === 'pro' && codeUntil ? day(codeUntil) : null;
+  if ((plan === 'beta' || codeFree) && !billing.searwise) {
     return (
       <div className="flex flex-col items-start gap-2 sm:items-end">
         <div className="flex flex-wrap items-center gap-3">
           <span className="rounded-full border border-copper/50 px-3 py-1 text-xs text-copper" data-testid="plan-badge">
-            Pro · free during the beta, until {BETA_ENDS_SHORT}
+            {codeFree ? `Pro · free until ${codeFree}` : `Pro · free during the beta, until ${BETA_ENDS_SHORT}`}
           </span>
           <button
             type="button"
@@ -114,7 +116,7 @@ export function PlanBadge() {
         {open && (
           <div className="w-full max-w-md rounded-xl border border-copper/40 bg-copper/5 p-4 text-left" data-testid="start-pro-panel">
             <p className="mb-3 text-sm text-muted">
-              Pro is free for everyone until {BETA_ENDS_SHORT}. Start your plan now to keep invoice scanning and inventory after that.
+              {codeFree ? `Your Pro is free until ${codeFree}.` : `Pro is free for everyone until ${BETA_ENDS_SHORT}.`} Start your plan now to keep invoice scanning and inventory after that.
             </p>
             <UpgradeOptions />
           </div>
