@@ -1,6 +1,6 @@
 import { checkoutParams, priceIdFor, venueBilling, type SubRow } from '@/lib/billing';
 import { errorResponse, getAdminDb, userFromRequest } from '@/lib/server/auth';
-import { ownVenue } from '@/lib/server/pro';
+import { venueAccess } from '@/lib/server/pro';
 import { getStripe, isMissingCustomer, NOT_SET_UP, siteOrigin } from '@/lib/server/stripe';
 
 /** Starts a Stripe Checkout for Searwise Pro or the bundle, for one venue, and returns its URL. */
@@ -16,8 +16,11 @@ export async function POST(req: Request) {
   if (!product) return errorResponse(400, 'Pick Searwise Pro or the bundle.');
   const priceId = priceIdFor(product);
   if (!priceId) return errorResponse(503, NOT_SET_UP);
-  const venueId = await ownVenue(db, user.id, body?.venueId);
-  if (!venueId) return errorResponse(400, 'Pick a venue first, then try again.');
+  const access = await venueAccess(db, user.id, body?.venueId);
+  if (!access) return errorResponse(400, 'Pick a venue first, then try again.');
+  // The owner pays for a venue; the people they invited use its plan.
+  if (access.role !== 'owner') return errorResponse(403, "Only this venue's owner can upgrade it. Ask them to.");
+  const venueId = access.id;
 
   // Every subscription this person has had, for either app: Pro is per venue, the trial is once
   // per person, and one Stripe customer pays for all of it.

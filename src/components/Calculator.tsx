@@ -10,6 +10,7 @@ import { useKitchen } from '@/components/KitchenProvider';
 import { onOpenTab } from '@/lib/nav';
 import FoodMatrix from '@/components/FoodMatrix';
 import MiseView from '@/components/MiseView';
+import { useVenue } from '@/components/VenueProvider';
 
 const TABS = [
   { id: 'plate', label: 'Plate cost' },
@@ -25,7 +26,8 @@ type TabId = (typeof TABS)[number]['id'];
 
 export default function Calculator() {
   const [tab, setTab] = useState<TabId>('plate');
-  const { notice, dismissNotice } = useKitchen();
+  const { notice, dismissNotice, canEdit } = useKitchen();
+  const venueName = useVenue().venue?.name;
   // Tests wait for data-hydrated="true" before typing, so keystrokes aren't lost on slow browsers (from Shakewise).
   const [hydrated, setHydrated] = useState(false);
   // eslint-disable-next-line react-hooks/set-state-in-effect -- marks the page interactive once React has hydrated
@@ -35,6 +37,13 @@ export default function Calculator() {
 
   return (
     <div className="flex flex-col gap-6" data-hydrated={hydrated ? 'true' : 'false'}>
+      {/* Staff: everything to look at and inventory to count; changes are for the owner and Managers. */}
+      {!canEdit && (
+        <p className="text-sm text-muted" data-testid="staff-note">
+          You&apos;re Staff at {venueName}: you can see ingredients, prices and dishes, and count inventory. The owner or a Manager changes
+          them.
+        </p>
+      )}
       {notice && (
         <p className="flex flex-wrap items-center gap-2 rounded-lg border border-good/40 bg-good/10 px-4 py-3 text-sm text-good" role="status" data-testid="moved-notice">
           {notice}

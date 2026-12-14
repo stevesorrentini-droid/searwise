@@ -6,13 +6,14 @@ import type { CountLine, FoodCount, SaleLine } from './inventory';
  * to a venue, like the price list it's taken from.
  */
 
-const COUNT_COLUMNS = 'id, counted_at, note, lines, sales, created_at';
+const COUNT_COLUMNS = 'id, user_id, counted_at, note, lines, sales, created_at';
 
 function countFromRow(row: Record<string, unknown>): FoodCount {
   return {
     id: String(row.id),
     countedAt: String(row.counted_at),
     savedAt: row.created_at == null ? undefined : String(row.created_at),
+    userId: row.user_id == null ? undefined : String(row.user_id),
     note: String(row.note ?? ''),
     lines: Array.isArray(row.lines) ? (row.lines as CountLine[]) : [],
     sales: Array.isArray(row.sales) ? (row.sales as SaleLine[]) : [],
@@ -26,7 +27,7 @@ export async function listCounts(db: SupabaseClient, venueId: string): Promise<F
   return (data ?? []).map(countFromRow);
 }
 
-/** Every venue's counts at once, newest first (your rows only), for The Pass. */
+/** Every venue's counts at once, newest first (every venue you're in), for The Pass. */
 export async function listCountsByVenue(db: SupabaseClient): Promise<Map<string, FoodCount[]>> {
   const { data, error } = await db.from('food_counts').select(`${COUNT_COLUMNS}, venue_id`).order('counted_at', { ascending: false }).limit(300);
   if (error) throw new Error(error.message);

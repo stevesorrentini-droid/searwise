@@ -5,7 +5,7 @@ import { previousCount } from '@/lib/inventory';
 import { listCounts } from '@/lib/inventory-db';
 import { inventoryReport, inventoryTotals } from '@/lib/inventory-export';
 import { getAdminDb, userDb, userFromRequest } from '@/lib/server/auth';
-import { hasSearwisePro, ownVenue, PRO_ONLY } from '@/lib/server/pro';
+import { hasSearwisePro, PRO_ONLY, teamVenue } from '@/lib/server/pro';
 import { corsHeaders } from '@/lib/server/sister-cors';
 
 function reply(req: Request, status: number, body: unknown): Response {
@@ -28,7 +28,7 @@ export async function GET(req: Request) {
   if (!user) return reply(req, 401, { error: 'Sign in first, then try again.' });
 
   const params = new URL(req.url).searchParams;
-  const venueId = await ownVenue(db, user.id, params.get('venue') ?? req.headers.get('x-shakewise-venue'));
+  const venueId = await teamVenue(db, user.id, params.get('venue') ?? req.headers.get('x-shakewise-venue'));
   if (!venueId) return reply(req, 404, { error: 'No kitchen counts for this venue in Searwise.' });
   if (!(await hasSearwisePro(db, user.id, venueId))) return reply(req, 402, { error: PRO_ONLY.inventory });
 

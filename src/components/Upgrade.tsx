@@ -33,7 +33,15 @@ function Terms() {
  * subscription (the bundle) instead of starting a second one.
  */
 export function UpgradeOptions() {
-  const { billing, trial, act, busy } = usePlan();
+  const { billing, trial, act, busy, sharedVenue } = usePlan();
+  // A venue you were invited into: its owner pays, for the whole team.
+  if (sharedVenue) {
+    return (
+      <p className="text-sm text-muted" data-testid="shared-plan-note">
+        {sharedVenue}&apos;s owner can upgrade it to Searwise Pro for the whole team.
+      </p>
+    );
+  }
   if (billing.shakewiseOnly) {
     return (
       <div className="flex flex-col gap-2" data-testid="upgrade-options">
@@ -90,9 +98,27 @@ export function ProGate({ feature, children }: { feature: string; children: Reac
 
 /** The plan in the header: the beta, Pro (with Manage billing), or Upgrade. Signed in only. */
 export function PlanBadge() {
-  const { plan, billing, codeUntil, act, busy } = usePlan();
+  const { plan, billing, codeUntil, act, busy, sharedVenue, sharedPro } = usePlan();
   const [open, setOpen] = useState(false);
   if (!plan || plan === 'loading') return <Message />;
+  // A venue you were invited into: its owner's plan, and its owner's to change.
+  if (sharedVenue && plan !== 'beta') {
+    return (
+      <div className="flex flex-col items-start gap-1 sm:items-end">
+        <span
+          className={'rounded-full px-3 py-1 text-xs ' + (plan === 'pro' ? 'bg-copper font-medium text-ink' : 'border border-line text-muted')}
+          data-testid="plan-badge"
+        >
+          {sharedPro ? `Pro · on ${sharedVenue}'s plan` : plan === 'pro' && codeUntil ? `Pro · free until ${day(codeUntil)}` : 'Free plan'}
+        </span>
+        {!sharedPro && (
+          <p className="max-w-xs text-xs text-muted sm:text-right" data-testid="shared-plan-note">
+            {sharedVenue}&apos;s owner can upgrade it to Pro for the whole team.
+          </p>
+        )}
+      </div>
+    );
+  }
   // During the beta Pro is free for everyone, and anyone can start paying early to keep it after.
   // After it, Pro from a code (or a beta pass) works the same way, until the code runs out.
   const codeFree = plan === 'pro' && codeUntil ? day(codeUntil) : null;

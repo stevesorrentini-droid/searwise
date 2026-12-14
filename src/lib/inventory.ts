@@ -43,6 +43,8 @@ export interface FoodCount {
   countedAt: string;
   /** When it was saved: deliveries after this fill in the next count's Received. */
   savedAt?: string;
+  /** Who saved it (a venue's team all see its counts; Staff change only their own). */
+  userId?: string;
   note: string;
   lines: CountLine[];
   sales: SaleLine[];

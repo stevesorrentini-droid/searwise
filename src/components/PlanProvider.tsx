@@ -4,10 +4,11 @@ import { createContext, useCallback, useContext, useEffect, useState, useSyncExt
 import { track } from '@/lib/analytics';
 import { applyBillingPreviewParam, billingTurnedOn, codeGivesPro, planFor, venueBilling, type Plan, type SubRow, type VenueBilling } from '@/lib/billing';
 import { getSupabase } from '@/lib/supabase';
+import { sharedVenuePlan } from '@/lib/team';
 import { useAuth } from './AuthProvider';
 import { useVenue } from './VenueProvider';
 
-type Loaded = { key: string; rows: SubRow[]; codeUntil: string | null; failed: boolean };
+type Loaded = { key: string; rows: SubRow[]; codeUntil: string | null; failed: boolean; sharedPro?: boolean };
 
 export interface PlanState {
   /** 'beta' (everything free), 'pro', 'free', 'loading', or null signed out. */
@@ -19,6 +20,10 @@ export interface PlanState {
   trial: boolean;
   /** Couldn't check: features stay open (the server still checks). */
   failed: boolean;
+  /** A venue you were invited into: its name. It uses its owner's plan, and only the owner changes it. */
+  sharedVenue: string | null;
+  /** The shared venue is on its owner's Searwise Pro (not just your own code). */
+  sharedPro: boolean;
   /** Opens Stripe (checkout or billing page), or adds Searwise to Shakewise Pro. */
   act: (action: 'searwise' | 'bundle' | 'add' | 'portal') => Promise<void>;
   busy: boolean;
@@ -49,7 +54,10 @@ function checkoutResult(): 'success' | 'cancelled' | null {
  */
 export function PlanProvider({ children }: { children: ReactNode }) {
   const { session } = useAuth();
-  const venueId = useVenue().venue?.id ?? null;
+  const openVenue = useVenue().venue;
+  const venueId = openVenue?.id ?? null;
+  // A venue you were invited into uses its owner's plan, which only the database can tell you.
+  const shared = Boolean(openVenue && openVenue.role !== 'owner');
   const userId = session?.user.id ?? null;
   const token = session?.access_token ?? null;
   const key = userId && venueId ? `${userId}:${venueId}` : null;
@@ -90,6 +98,20 @@ export function PlanProvider({ children }: { children: ReactNode }) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let tries = returned === 'success' ? 8 : 1;
     async function load() {
+      if (shared) {
+        const [plan, codes] = await Promise.all([
+          sharedVenuePlan(db!, venueId!).then(
+            (p) => ({ pro: p === 'pro', failed: false }),
+            // A failed check never locks anyone out: the database still guards saving.
+            () => ({ pro: true, failed: true }),
+          ),
+          db!.from('pro_codes').select('pro_until').eq('redeemed_by', userId!),
+        ]);
+        if (cancelled) return;
+        const code = ((codes.data ?? []) as { pro_until?: string | null }[]).find((r) => codeGivesPro(r));
+        setLoaded({ key: key!, rows: [], codeUntil: code?.pro_until ?? null, failed: plan.failed, sharedPro: plan.pro });
+        return;
+      }
       // select('*') keeps working while a new column is being added.
       const [subs, codes] = await Promise.all([db!.from('subscriptions').select('*').eq('user_id', userId!), db!.from('pro_codes').select('pro_until').eq('redeemed_by', userId!)]);
       if (cancelled) return;
@@ -112,7 +134,7 @@ export function PlanProvider({ children }: { children: ReactNode }) {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [billingOn, userId, venueId, key, returned, reloads]);
+  }, [billingOn, userId, venueId, key, returned, reloads, shared]);
 
   const act = useCallback(
     async (action: 'searwise' | 'bundle' | 'add' | 'portal') => {
@@ -149,6 +171,7 @@ export function PlanProvider({ children }: { children: ReactNode }) {
   else if (!billingOn) plan = 'beta';
   else if (!current) plan = 'loading';
   else if (current.failed) plan = 'pro';
+  else if (shared) plan = current.sharedPro || current.codeUntil ? 'pro' : 'free';
   else plan = planFor(true, billing, Boolean(current.codeUntil));
 
   const value: PlanState = {
@@ -157,6 +180,8 @@ export function PlanProvider({ children }: { children: ReactNode }) {
     codeUntil: current?.codeUntil ?? null,
     trial: Boolean(current && !current.failed && !billing.hadAny),
     failed: Boolean(current?.failed),
+    sharedVenue: shared ? (openVenue?.name ?? null) : null,
+    sharedPro: Boolean(shared && current?.sharedPro),
     act,
     busy,
     message,

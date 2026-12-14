@@ -59,12 +59,15 @@ function CountReport({
   venueName,
   venueId,
   onDelete,
+  canChange = true,
 }: {
   count: FoodCount;
   counts: FoodCount[];
   venueName: string;
   venueId: string | null;
   onDelete: () => Promise<void>;
+  /** False for Staff looking at a teammate's count: they can read it, not delete it. */
+  canChange?: boolean;
 }) {
   const { ingredients, dishes } = useKitchen();
   const [confirming, setConfirming] = useState(false);
@@ -159,6 +162,7 @@ function CountReport({
         </p>
       )}
 
+      {canChange && (
       <div>
         {confirming ? (
           <span className="flex flex-wrap items-center gap-3 text-sm">
@@ -182,6 +186,7 @@ function CountReport({
         )}
         {deleteError && <ErrorText>{deleteError}</ErrorText>}
       </div>
+      )}
     </section>
   );
 }
@@ -206,7 +211,7 @@ function InventoryScreen() {
   const { session, enabled, openSignIn } = useAuth();
   const { venue } = useVenue();
   const venueName = venue?.name ?? '';
-  const { ingredients, dishes, status: kitchenStatus } = useKitchen();
+  const { ingredients, dishes, status: kitchenStatus, canEdit } = useKitchen();
   const venueId = venue?.id ?? null;
   const [data, setData] = useState<Data | null>(null);
   const [view, setView] = useState<View>({ kind: 'home' });
@@ -490,7 +495,7 @@ function InventoryScreen() {
         </p>
       )}
 
-      {openCount && <CountReport key={openCount.id} count={openCount} counts={counts} venueName={venueName} venueId={venueId} onDelete={() => remove(openCount.id)} />}
+      {openCount && <CountReport key={openCount.id} count={openCount} counts={counts} venueName={venueName} venueId={venueId} onDelete={() => remove(openCount.id)} canChange={canEdit || !openCount.userId || openCount.userId === session?.user.id} />}
 
       {counts.length > 1 && (
         <div>

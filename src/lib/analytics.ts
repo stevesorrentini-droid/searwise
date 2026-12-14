@@ -3,7 +3,7 @@
  * Until PostHog is added to Searwise, track() does nothing; screens call it now so the events are
  * already in place when it's switched on.
  */
-export type SignInSource = 'header' | 'save_dish' | 'ingredients' | 'invoice' | 'inventory' | 'mise';
+export type SignInSource = 'header' | 'save_dish' | 'ingredients' | 'invoice' | 'inventory' | 'mise' | 'team_invite';
 
 type Events = {
   sign_in_opened: { from: SignInSource };
@@ -21,6 +21,13 @@ type Events = {
   the_pass_viewed: { venues: number };
   venue_opened: { from: 'the_pass'; venues: number };
   venue_added: { venues: number };
+  /** Team access: a link made, opened, used; someone removed or leaving. */
+  team_invite_created: { role: 'manager' | 'staff' };
+  team_invite_opened: { signed_in: boolean };
+  team_joined: { role: string };
+  team_join_failed: Record<string, never>;
+  team_member_removed: { self: boolean };
+  team_role_changed: { role: 'manager' | 'staff' };
   app_switch_arrived: Record<string, never>;
   inventory_count_saved: { lines: number; with_sales: boolean };
   deliveries_logged: { lines: number };

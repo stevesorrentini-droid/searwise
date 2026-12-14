@@ -17,7 +17,7 @@ import {
 } from '@/lib/ingredients';
 import { context, deleteDish as dbDeleteDish, listDishes, moveGuestDishes, newId, saveDish as dbSaveDish, type CostContext, type Dish } from '@/lib/dishes';
 import { useAuth } from './AuthProvider';
-import { useVenue } from './VenueProvider';
+import { useCanEdit, useVenue } from './VenueProvider';
 
 /**
  * The kitchen's ingredient price list and saved dishes.
@@ -42,7 +42,12 @@ interface KitchenState {
   deleteIngredient: (id: string) => Promise<void>;
   saveDish: (dish: Dish) => Promise<void>;
   deleteDish: (id: string) => Promise<void>;
+  /** False for Staff in a venue they were invited into: they see everything and count, nothing else. */
+  canEdit: boolean;
 }
+
+/** What Staff hear when a change isn't theirs to make (the database refuses it anyway). */
+export const STAFF_ONLY = 'Staff can see ingredients and dishes and count inventory. The owner or a Manager changes them.';
 
 const GUEST_INGREDIENTS = 'searwise:guest-ingredients';
 const GUEST_DISHES = 'searwise:guest-dishes';
@@ -83,6 +88,9 @@ export function KitchenProvider({ children }: { children: ReactNode }) {
   const { status: venueStatus, venue } = useVenue();
   const signedIn = Boolean(session);
   const venueId = venue?.id ?? null;
+  const canEdit = useCanEdit();
+  // Work from before signing in moves only into a venue of your own, never one you joined.
+  const ownVenue = venue?.role === 'owner';
 
   const [guestIngredients, setGuestIngredients] = useState<Ingredient[]>([]);
   const [guestDishes, setGuestDishes] = useState<Dish[]>([]);
@@ -108,7 +116,7 @@ export function KitchenProvider({ children }: { children: ReactNode }) {
       try {
         const movingIngredients = readGuest<Ingredient>(GUEST_INGREDIENTS);
         const movingDishes = readGuest<Dish>(GUEST_DISHES);
-        if (movingIngredients.length || movingDishes.length) {
+        if (ownVenue && (movingIngredients.length || movingDishes.length)) {
           const movedI = await moveGuestIngredients(db, venueId, movingIngredients);
           const movedD = await moveGuestDishes(db, venueId, movingDishes);
           writeGuest(GUEST_INGREDIENTS, []);
@@ -139,7 +147,7 @@ export function KitchenProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [signedIn, venueStatus, venueId, venue?.name]);
+  }, [signedIn, venueStatus, venueId, venue?.name, ownVenue]);
 
   // Signing out: drop the account's lists from the screen straight away.
   useEffect(() => beforeSignOut(async () => setAccount(null)), [beforeSignOut]);
@@ -169,6 +177,7 @@ export function KitchenProvider({ children }: { children: ReactNode }) {
         track('ingredient_saved', { category: saved.category, is_new: !input.id, signed_in: false });
         return saved;
       }
+      if (!canEdit) throw new Error(STAFF_ONLY);
       const db = getSupabase();
       if (!db || !venueId) throw new Error('Your kitchen is still loading. Try again in a moment.');
       const saved = input.id ? await updateIngredient(db, clean as Ingredient) : await insertIngredient(db, venueId, clean);
@@ -185,7 +194,7 @@ export function KitchenProvider({ children }: { children: ReactNode }) {
       track('ingredient_saved', { category: saved.category, is_new: !input.id, signed_in: true });
       return saved;
     },
-    [signedIn, venueId],
+    [signedIn, venueId, canEdit],
   );
 
   const deleteIngredient = useCallback(
@@ -198,6 +207,7 @@ export function KitchenProvider({ children }: { children: ReactNode }) {
           return next;
         });
       } else {
+        if (!canEdit) throw new Error(STAFF_ONLY);
         const db = getSupabase();
         if (!db) throw new Error('Accounts are not available right now.');
         await dbDeleteIngredient(db, id);
@@ -205,7 +215,7 @@ export function KitchenProvider({ children }: { children: ReactNode }) {
       }
       track('ingredient_deleted', { category });
     },
-    [signedIn, ingredients],
+    [signedIn, ingredients, canEdit],
   );
 
   const saveDish = useCallback(
@@ -218,6 +228,7 @@ export function KitchenProvider({ children }: { children: ReactNode }) {
           return next;
         });
       } else {
+        if (!canEdit) throw new Error(STAFF_ONLY);
         const db = getSupabase();
         if (!db || !venueId) throw new Error('Your kitchen is still loading. Try again in a moment.');
         await dbSaveDish(db, venueId, dish);
@@ -229,7 +240,7 @@ export function KitchenProvider({ children }: { children: ReactNode }) {
       }
       track('dish_saved', { is_new: isNew, lines: dish.lines.length });
     },
-    [signedIn, venueId, dishes],
+    [signedIn, venueId, dishes, canEdit],
   );
 
   const deleteDish = useCallback(
@@ -242,12 +253,13 @@ export function KitchenProvider({ children }: { children: ReactNode }) {
         });
         return;
       }
+      if (!canEdit) throw new Error(STAFF_ONLY);
       const db = getSupabase();
       if (!db) throw new Error('Accounts are not available right now.');
       await dbDeleteDish(db, id);
       setAccount((a) => (a ? { ...a, dishes: a.dishes.filter((d) => d.id !== id) } : a));
     },
-    [signedIn],
+    [signedIn, canEdit],
   );
 
   const ingredientMap = useMemo(() => new Map(ingredients.map((i) => [i.id, i])), [ingredients]);
@@ -268,8 +280,9 @@ export function KitchenProvider({ children }: { children: ReactNode }) {
       deleteIngredient,
       saveDish,
       deleteDish,
+      canEdit: mode === 'guest' || canEdit,
     }),
-    [mode, status, error, ingredients, ingredientMap, dishes, costContext, notice, saveIngredient, deleteIngredient, saveDish, deleteDish],
+    [mode, status, error, ingredients, ingredientMap, dishes, costContext, notice, saveIngredient, deleteIngredient, saveDish, deleteDish, canEdit],
   );
   return <KitchenContext.Provider value={value}>{children}</KitchenContext.Provider>;
 }

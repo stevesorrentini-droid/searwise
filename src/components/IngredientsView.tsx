@@ -73,7 +73,7 @@ function fromDraft(d: Draft): IngredientInput | string {
 
 /** The ingredient price list: everything dishes are costed from. */
 export default function IngredientsView() {
-  const { mode, status, error, ingredients, saveIngredient, deleteIngredient } = useKitchen();
+  const { mode, status, error, ingredients, saveIngredient, deleteIngredient, canEdit } = useKitchen();
   const { enabled, openSignIn } = useAuth();
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const [problem, setProblem] = useState('');
@@ -129,9 +129,10 @@ export default function IngredientsView() {
         </p>
       )}
 
-      <InvoiceScanner />
+      {canEdit && <InvoiceScanner />}
       <UploadInventoryCard />
 
+      {canEdit && (
       <section aria-label={editing ? 'Edit ingredient' : 'Add an ingredient'} className="flex flex-col gap-4 rounded-xl border border-line bg-panel p-5">
         <h2 className="font-serif text-2xl text-cream">{editing ? `Edit ${draft.name || 'ingredient'}` : 'Add an ingredient'}</h2>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-9 lg:items-end">
@@ -200,6 +201,7 @@ export default function IngredientsView() {
           )}
         </div>
       </section>
+      )}
 
       {status === 'loading' && <p className="text-muted">Loading your price list…</p>}
       {status === 'error' && <ErrorText>{error ?? 'Could not load your price list.'}</ErrorText>}
@@ -233,12 +235,16 @@ export default function IngredientsView() {
                     <span className="tabular-nums text-cream" data-testid="ingredient-usable-cost">
                       {formatMoney(usableCostPerPackUnit(i))} / usable {UNIT_LABELS[i.pack_unit]}
                     </span>
-                    <button type="button" onClick={() => setDraft(toDraft(i))} className="min-h-11 px-2 text-sm text-copper underline" aria-label={`Edit ${i.name}`}>
-                      Edit
-                    </button>
-                    <button type="button" onClick={() => void remove(i)} className="min-h-11 px-2 text-sm text-muted underline" aria-label={`Remove ${i.name}`}>
-                      Remove
-                    </button>
+                    {canEdit && (
+                      <>
+                        <button type="button" onClick={() => setDraft(toDraft(i))} className="min-h-11 px-2 text-sm text-copper underline" aria-label={`Edit ${i.name}`}>
+                          Edit
+                        </button>
+                        <button type="button" onClick={() => void remove(i)} className="min-h-11 px-2 text-sm text-muted underline" aria-label={`Remove ${i.name}`}>
+                          Remove
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               </li>
