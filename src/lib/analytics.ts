@@ -22,6 +22,7 @@ type Events = {
   venue_opened: { from: 'the_pass'; venues: number };
   venue_added: { venues: number };
   /** Team access: a link made, opened, used; someone removed or leaving. */
+  inventory_draft_resumed: { counted: number };
   team_invite_created: { role: 'manager' | 'staff' };
   team_invite_opened: { signed_in: boolean };
   team_joined: { role: string };

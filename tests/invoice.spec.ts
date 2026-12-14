@@ -125,6 +125,27 @@ test.describe('Scan an invoice', () => {
     expect(logged[0]).toMatchObject({ ingredient_id: CHICKEN_ROW.id, vendor: 'US Foods', venue_id: TEST_VENUE.id });
   });
 
+  test('an invoice being checked survives a reload, and clears once saved or thrown away', async ({ page }) => {
+    await setup(page);
+    await page.getByTestId('invoice-file').setInputFiles(PDF);
+    await expect(page.getByTestId('invoice-review')).toHaveText('US Foods · 12/08/2026 · 5 lines');
+    await line(page, 'Romaine hearts').getByTestId('invoice-line-use-match').click();
+
+    await page.reload();
+    await page.getByRole('tab', { name: 'Ingredients' }).click();
+    await expect(page.getByTestId('invoice-resumed')).toContainText('Picked up where you left off');
+    await expect(page.getByTestId('invoice-review')).toHaveText('US Foods · 12/08/2026 · 5 lines');
+    // The choice made before the reload is still there.
+    await expect(line(page, 'Romaine hearts').getByTestId('invoice-line-match')).toContainText('Updates your Romaine');
+
+    await page.getByTestId('invoice-save').click();
+    await expect(page.getByTestId('invoice-summary')).toBeVisible();
+    await page.reload();
+    await page.getByRole('tab', { name: 'Ingredients' }).click();
+    await expect(page.getByTestId('invoice-resumed')).toHaveCount(0);
+    await expect(page.getByTestId('invoice-open')).toBeVisible();
+  });
+
   test('a photo is shrunk to a JPEG in the browser before upload', async ({ page }) => {
     const { uploads } = await setup(page);
     await page.getByTestId('invoice-file').setInputFiles(PNG);

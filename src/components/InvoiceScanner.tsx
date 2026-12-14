@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { track } from '@/lib/analytics';
 import { formatMoney, formatPct, UNIT_LABELS, type Unit } from '@/lib/costing';
 import { CATEGORIES, CATEGORY_LABELS, type Ingredient } from '@/lib/ingredients';
@@ -30,6 +30,29 @@ import { useVenue } from './VenueProvider';
 import { ErrorText, UnitSelect, inputClass } from './ui';
 import { UpgradeOptions } from './Upgrade';
 import { usePlan } from './PlanProvider';
+
+/** A scan being checked, kept on this device so a reload, a closed tab or a switch of tabs loses nothing. */
+type KeptReview = { vendor: string; invoiceDate: string; lines: InvoiceLine[] };
+const reviewKey = (venueId: string | null) => `searwise:invoice-review:${venueId ?? 'none'}`;
+
+function loadReview(venueId: string | null): KeptReview | null {
+  try {
+    const raw = typeof window === 'undefined' ? null : window.localStorage.getItem(reviewKey(venueId));
+    const kept = raw ? (JSON.parse(raw) as KeptReview) : null;
+    return kept && Array.isArray(kept.lines) && kept.lines.length > 0 ? kept : null;
+  } catch {
+    return null;
+  }
+}
+
+function keepReview(venueId: string | null, kept: KeptReview | null) {
+  try {
+    if (kept) window.localStorage.setItem(reviewKey(venueId), JSON.stringify(kept));
+    else window.localStorage.removeItem(reviewKey(venueId));
+  } catch {
+    // Storage blocked: the review still works while the page stays open.
+  }
+}
 
 type Step =
   | { kind: 'closed' }
@@ -150,6 +173,27 @@ export default function InvoiceScanner() {
   const { plan } = usePlan();
   const [step, setStep] = useState<Step>({ kind: 'closed' });
   const [lines, setLines] = useState<InvoiceLine[]>([]);
+  const [resumed, setResumed] = useState(false);
+
+  // A scan that was being checked when the page last closed opens right where it was.
+  useEffect(() => {
+    if (!session || !venueId) return;
+    const kept = loadReview(venueId);
+    if (!kept) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- restored once, from this device
+    setLines(kept.lines);
+    setStep({ kind: 'review', vendor: kept.vendor, invoiceDate: kept.invoiceDate, sample: false });
+    setResumed(true);
+    // Once per venue, when signed in.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [Boolean(session), venueId]);
+
+  // Every change while checking is kept on this device (never for the sample).
+  useEffect(() => {
+    if (!venueId) return;
+    if (step.kind === 'review' && !step.sample) keepReview(venueId, { vendor: step.vendor, invoiceDate: step.invoiceDate, lines });
+    else if (step.kind === 'done' || step.kind === 'closed' || step.kind === 'pick') keepReview(venueId, null);
+  }, [step, lines, venueId]);
   const [lineErrors, setLineErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -167,6 +211,7 @@ export default function InvoiceScanner() {
   };
 
   function showRead(read: InvoiceRead, isSample: boolean) {
+    setResumed(false);
     setLines(read.lines);
     setLineErrors({});
     setStep({ kind: 'review', vendor: read.vendor, invoiceDate: read.invoiceDate, sample: isSample });
@@ -352,6 +397,11 @@ export default function InvoiceScanner() {
 
       {step.kind === 'review' && (
         <div className="flex flex-col gap-4">
+          {resumed && !step.sample && (
+            <p className="rounded-lg border border-line px-3 py-2 text-sm text-cream" data-testid="invoice-resumed">
+              Picked up where you left off. Nothing goes on your price list until you tap Save.
+            </p>
+          )}
           {step.sample && (
             <p className="rounded-lg border border-copper/40 bg-copper/10 px-4 py-3 text-sm text-cream" data-testid="invoice-sample-banner">
               This is what a scan gives you, from a sample invoice for a demo kitchen. Change anything you like: nothing is saved.

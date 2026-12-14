@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { track } from '@/lib/analytics';
 import { formatMoney, formatPct, UNIT_LABELS } from '@/lib/costing';
 import { isSub } from '@/lib/dishes';
@@ -23,6 +23,20 @@ import {
   type SaleLine,
 } from '@/lib/inventory';
 import { deleteCount, insertCount, listCounts, listDeliveries, type Delivery } from '@/lib/inventory-db';
+import {
+  autosaveText,
+  deleteAccountDraft,
+  draftCounted,
+  draftHasWork,
+  loadAccountDraft,
+  loadLocalDraft,
+  newerDraft,
+  resumeLines,
+  saveAccountDraft,
+  storeLocalDraft,
+  type AutosaveState,
+  type CountDraft,
+} from '@/lib/count-drafts';
 import { onOpenInventoryImport } from '@/lib/nav';
 import { getSupabase } from '@/lib/supabase';
 import { useAuth } from './AuthProvider';
@@ -219,6 +233,111 @@ function InventoryScreen() {
 
   const signedIn = Boolean(session);
   const [reloads, setReloads] = useState(0);
+  const userId = session?.user.id ?? null;
+
+  // Autosave: a count in progress is kept on this device as it's typed, and goes to the account
+  // (food_count_drafts) a moment after each change and as soon as a box is left, so it survives a
+  // closed tab or a switch to another phone. `waiting` is one found when the page opens.
+  const [autosave, setAutosave] = useState<AutosaveState>({ kind: 'idle' });
+  const [waiting, setWaiting] = useState<CountDraft | null>(null);
+  const toSync = useRef<CountDraft | null | undefined>(undefined); // undefined: nothing waiting
+  const syncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const syncing = useRef(false);
+  const retry = useRef<() => void>(() => {});
+
+  const sync = useCallback(async () => {
+    if (syncTimer.current) clearTimeout(syncTimer.current);
+    syncTimer.current = null;
+    const db = getSupabase();
+    if (!db || !userId || !venueId || syncing.current) return;
+    syncing.current = true;
+    let failed = false;
+    try {
+      // Changes made while one save is on its way go up right after it, newest last.
+      while (toSync.current !== undefined) {
+        const next = toSync.current;
+        toSync.current = undefined;
+        if (next) setAutosave({ kind: 'saving' });
+        try {
+          if (next) await saveAccountDraft(db, userId, venueId, next);
+          else await deleteAccountDraft(db, userId, venueId);
+          if (next) setAutosave({ kind: 'saved', at: Date.now() });
+        } catch {
+          // Kept on this phone meanwhile; the newest change is tried again shortly.
+          if (toSync.current === undefined) toSync.current = next;
+          if (next) setAutosave({ kind: 'offline' });
+          failed = true;
+          break;
+        }
+      }
+    } finally {
+      syncing.current = false;
+    }
+    if (failed) syncTimer.current = setTimeout(() => retry.current(), 10000);
+  }, [userId, venueId]);
+  useEffect(() => {
+    retry.current = () => void sync();
+  }, [sync]);
+
+  /** Keeps the count in progress (or, with null, clears it) here and in the account. */
+  const keepDraft = useCallback(
+    (draft: CountDraft | null) => {
+      if (!userId || !venueId) return;
+      storeLocalDraft(userId, venueId, draft);
+      toSync.current = draft;
+      if (syncTimer.current) clearTimeout(syncTimer.current);
+      // Finished or thrown away: clear it from the account straight away. Otherwise wait for a pause.
+      syncTimer.current = setTimeout(() => void sync(), draft ? 1500 : 0);
+    },
+    [userId, venueId, sync],
+  );
+
+  // Every change to a count in progress is kept.
+  useEffect(() => {
+    if (view.kind !== 'counting') return;
+    const draft: CountDraft = { date: view.date, note: view.note, lines: view.lines, sales: view.sales, hasPrevious: view.hasPrevious, changedAt: Date.now() };
+    if (draftHasWork(draft)) keepDraft(draft);
+  }, [view, keepDraft]);
+
+  // A count started on another phone (or before this tab was closed) is offered back; one typed
+  // here while offline goes up to the account.
+  useEffect(() => {
+    if (!userId || !venueId) return;
+    const local = loadLocalDraft(userId, venueId);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- this device's copy shows straight away
+    if (draftHasWork(local)) setWaiting(local);
+    const db = getSupabase();
+    if (!db) return;
+    let cancelled = false;
+    loadAccountDraft(db, userId, venueId)
+      .then((saved) => {
+        if (cancelled) return;
+        const best = newerDraft(local, saved);
+        if (draftHasWork(best)) setWaiting(best);
+        if (best && best === local && local !== saved) {
+          toSync.current = local;
+          void sync();
+        }
+      })
+      .catch(() => {
+        // No account copy reachable: this phone's copy carries on, and saves once it's back.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, venueId, sync]);
+
+  // Leaving the page or switching apps saves what's waiting.
+  useEffect(() => {
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') void sync();
+    };
+    document.addEventListener('visibilitychange', onHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onHide);
+      void sync();
+    };
+  }, [sync]);
 
   // "Upload inventory" pressed on another tab.
   useEffect(() => onOpenInventoryImport(() => setView((v) => (v.kind === 'counting' ? v : { kind: 'importing' }))), []);
@@ -282,6 +401,8 @@ function InventoryScreen() {
   }
 
   function start() {
+    // Starting fresh replaces a count left in progress.
+    if (waiting) discard();
     const latest = counts[0] ?? null;
     const received = receivedSince(ready!.deliveries, latest?.savedAt ?? latest?.countedAt ?? null);
     setView({
@@ -292,6 +413,25 @@ function InventoryScreen() {
       date: today(),
       hasPrevious: Boolean(latest),
     });
+  }
+
+  function resume(draft: CountDraft) {
+    setWaiting(null);
+    track('inventory_draft_resumed', { counted: draftCounted(draft) });
+    setView({
+      kind: 'counting',
+      lines: resumeLines(draft, ingredients.map((i) => lineFor(i, 0))),
+      sales: draft.sales,
+      note: draft.note,
+      date: draft.date,
+      hasPrevious: draft.hasPrevious,
+    });
+  }
+
+  function discard() {
+    setWaiting(null);
+    setAutosave({ kind: 'idle' });
+    keepDraft(null);
   }
 
   async function save() {
@@ -308,6 +448,8 @@ function InventoryScreen() {
       const sales = view.sales.filter((s) => s.sold > 0);
       const saved = await insertCount(db, venueId, { countedAt, note: view.note.trim(), lines: view.lines, sales });
       track('inventory_count_saved', { lines: view.lines.length, with_sales: sales.length > 0 });
+      // Saved as a real count: the draft is done with.
+      discard();
       setData((d) => (d ? { ...d, counts: [saved, ...d.counts].sort((a, b) => Date.parse(b.countedAt) - Date.parse(a.countedAt)) } : d));
       setView({ kind: 'home', openId: saved.id });
     } catch (e) {
@@ -342,12 +484,25 @@ function InventoryScreen() {
       setView({ ...view, lines: view.lines.map((l) => (l.ingredientId === id ? { ...l, ...patch } : l)) });
     const total = view.lines.reduce((s, l) => s + lineValue(l), 0);
     return (
-      <section aria-label="Count" className="flex flex-col gap-5" data-testid="count-sheet">
+      <section
+        aria-label="Count"
+        className="flex flex-col gap-5"
+        data-testid="count-sheet"
+        onBlur={(e) => {
+          // Leaving one box for another saves too, so nothing waits on the Save button.
+          if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) void sync();
+        }}
+      >
         <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 border-b border-line bg-ink/95 py-3">
           <h2 className="font-serif text-2xl text-cream">New count</h2>
-          <span className="text-lg tabular-nums text-cream">
-            On hand <span data-testid="count-total">{formatMoney(total)}</span>
-          </span>
+          <div className="flex flex-col items-end">
+            <span className="text-lg tabular-nums text-cream">
+              On hand <span data-testid="count-total">{formatMoney(total)}</span>
+            </span>
+            <span className={'text-xs ' + (autosave.kind === 'offline' ? 'text-bad' : 'text-muted')} data-testid="count-autosave" aria-live="polite">
+              {autosaveText(autosave)}
+            </span>
+          </div>
         </div>
         <p className="text-sm text-muted">
           For each item, count the full cases or packs, then how much is left in the open one. {view.hasPrevious && 'Received is what came in since your last count, from scanned invoices; fix it if anything came in another way.'}
@@ -442,8 +597,20 @@ function InventoryScreen() {
           <button type="button" onClick={() => void save()} disabled={saving} className="min-h-11 rounded-md bg-copper px-4 text-sm font-medium text-ink disabled:opacity-60" data-testid="count-save">
             {saving ? 'Saving…' : 'Save count'}
           </button>
-          <button type="button" onClick={() => setView({ kind: 'home' })} disabled={saving} className="min-h-11 rounded-md border border-line px-4 text-sm text-muted">
-            Cancel
+          <button
+            type="button"
+            onClick={() => {
+              // Kept to pick up later (Discard on the Inventory page throws it away).
+              void sync();
+              const d: CountDraft = { date: view.date, note: view.note, lines: view.lines, sales: view.sales, hasPrevious: view.hasPrevious, changedAt: Date.now() };
+              setWaiting(draftHasWork(d) ? d : null);
+              setView({ kind: 'home' });
+            }}
+            disabled={saving}
+            className="min-h-11 rounded-md border border-line px-4 text-sm text-muted"
+            data-testid="count-later"
+          >
+            Finish later
           </button>
         </div>
       </section>
@@ -489,6 +656,21 @@ function InventoryScreen() {
           <p className="text-center text-xs text-muted sm:col-span-2 sm:text-right">Upload from Excel, CSV, Google Sheets, a PDF or a photo</p>
         </div>
       </section>
+      {waiting && (
+        <section className="flex flex-col gap-3 rounded-xl border border-copper/60 bg-panel p-4 sm:flex-row sm:items-center sm:justify-between" data-testid="count-waiting">
+          <p className="text-sm text-cream">
+            A count in progress for {dateText(`${waiting.date}T12:00:00`)}: {draftCounted(waiting)} of {waiting.lines.length} items counted, saved as you went.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => resume(waiting)} className="min-h-11 rounded-md bg-copper px-4 text-sm font-medium text-ink" data-testid="count-resume">
+              Carry on counting
+            </button>
+            <button type="button" onClick={discard} className="min-h-11 rounded-md border border-line px-4 text-sm text-muted" data-testid="count-discard">
+              Discard
+            </button>
+          </div>
+        </section>
+      )}
       {view.kind === 'home' && view.message && (
         <p className="text-sm text-good" role="status" data-testid="import-done">
           {view.message}
