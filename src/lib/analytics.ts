@@ -28,6 +28,10 @@ type Events = {
   sales_report_applied: { dishes: number };
   sales_report_saved: { dishes: number; where: 'count' | 'next_count' };
   food_cost_compare_viewed: { grain: string; category: string };
+  uploads_opened: { uploads: number };
+  uploads_view_changed: { grain: string; show: string };
+  uploads_exported: { format: string };
+  upload_deleted: { kind: string };
   team_invite_created: { role: 'manager' | 'staff' };
   team_invite_opened: { signed_in: boolean };
   team_joined: { role: string };

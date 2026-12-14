@@ -11,6 +11,8 @@ export interface ReportDish {
   name: string;
   /** The menu price, for the prompt ("$24.00"), or ''. */
   detail: string;
+  /** The menu price as a number (kept for Invoices & sales; not sent to the reader). */
+  price?: number | null;
 }
 
 export interface SalesReportLine {
@@ -79,6 +81,11 @@ export function soldByDish(lines: Pick<SalesReportLine, 'match' | 'sold'>[]): Re
 }
 
 /** "abc | Seared salmon | $28.00", one per line, for the AI. */
+/** What's sent with a report: id, name and price text only. */
+export function dishesForRequest(dishes: ReportDish[]): ReportDish[] {
+  return dishes.map(({ id, name, detail }) => ({ id, name, detail }));
+}
+
 export function dishesForPrompt(dishes: ReportDish[]): string {
   return dishes.map((d) => [d.id, d.name, d.detail].filter(Boolean).join(' | ')).join('\n');
 }

@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { closestCount, combineReports, type ReportPart } from '../../src/lib/combined-report';
 import type { Dish, DishLine } from '../../src/lib/dishes';
 import { toExcel, toPdfBytes } from '../../src/lib/export-files';
-import { isHeading, reportRowsForPaste, type Report } from '../../src/lib/export-report';
+import { isHeading, isSubtotal, reportRowsForPaste, type Report } from '../../src/lib/export-report';
 import type { Ingredient } from '../../src/lib/ingredients';
 import { lineFor, type CountLine, type FoodCount } from '../../src/lib/inventory';
 import { exportFileName, inventoryReport, inventoryTotals } from '../../src/lib/inventory-export';
@@ -45,12 +45,9 @@ test.describe('The kitchen report', () => {
     expect(r.fileName).toBe('Searwise count - Zoto - 2026-12-01');
     expect(r.sections.map((s) => s.title)).toEqual(['Count', 'Value by category', 'Order list']);
     const count = section(r, 'Count');
-    expect(count.rows.map((row) => (isHeading(row) ? `# ${row.heading}` : `${row[0]} ${row[5]} ${row[6]} ${row[8]}`))).toEqual([
-      '# Walk-in cooler',
-      'Chicken breast 90 lb 291.6',
-      '# Dry storage',
-      'Jasmine rice 37.5 lb 36',
-    ]);
+    expect(
+      count.rows.map((row) => (isHeading(row) ? `# ${row.heading}` : isSubtotal(row) ? `= ${row.subtotal[0]} ${row.subtotal[8]}` : `${row[0]} ${row[5]} ${row[6]} ${row[8]}`)),
+    ).toEqual(['# Walk-in cooler', 'Chicken breast 90 lb 291.6', '= Walk-in cooler total 291.6', '# Dry storage', 'Jasmine rice 37.5 lb 36', '= Dry storage total 36']);
     expect(count.total?.[8]).toBe(327.6);
     expect(section(r, 'Order list').rows).toEqual([
       ['Chicken breast', '40 lb', 2.25, 3, 1, 129.6],
@@ -71,15 +68,20 @@ test.describe('The kitchen report', () => {
     expect(usage.note).toContain('Since Tue, Dec 1, 2026.');
     // Chicken: 90 lb + 40 received − 48 = 82 lb used; 100 × 7 oz ÷ 92% = 47.55 lb explained.
     // Rice: 37.5 + 25 − 6.25 = 56.25 lb used, no dish uses it.
-    expect(usage.rows.map((row) => (row as unknown[]).slice(0, 9))).toEqual([
-      ['Chicken breast', 'lb', 90, 40, 48, 82, 47.5544, 34.4456, 111.6],
-      ['Jasmine rice', 'lb', 37.5, 25, 6.25, 56.25, 0, 56.25, 54],
+    // Used $, Sales explain $ and Gap $ at the count's prices; totals on every $ column.
+    expect(usage.rows.map((row) => (row as unknown[]).slice(0, 11))).toEqual([
+      ['Chicken breast', 'lb', 90, 40, 48, 82, 47.5544, 34.4456, 265.68, 154.08, 111.6],
+      ['Jasmine rice', 'lb', 37.5, 25, 6.25, 56.25, 0, 56.25, 54, 0, 54],
     ]);
-    expect(section(r, 'Plates sold').rows).toEqual([['Roast chicken', 100]]);
-    expect(r.summary.slice(-3)).toEqual([
+    expect(usage.total?.slice(8, 11)).toEqual([319.68, 154.08, 165.6]);
+    expect(section(r, 'Plates sold').rows).toEqual([['Roast chicken', 100, 24, 2400]]);
+    expect(section(r, 'Plates sold').total).toEqual(['Total', 100, null, 2400]);
+    expect(r.summary.slice(-5)).toEqual([
       ['Used since last count', '$319.68'],
       ['Sales explain', '$154.08'],
       ['Unaccounted', '$165.60 (51.8% of use)'],
+      ['Sales', '$2,400.00'],
+      ['Food cost', '13.3%'],
     ]);
     expect(inventoryTotals(CURRENT, PREVIOUS, INGREDIENTS, DISHES)).toEqual({
       countedAt: CURRENT.countedAt,

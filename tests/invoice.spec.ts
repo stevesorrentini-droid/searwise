@@ -51,6 +51,7 @@ async function setup(page: Page, reply: { status?: number; json: unknown } = { j
   const ingredientsSent = await mockTable(page, 'food_ingredients', [{ ...CHICKEN_ROW }, { ...ROMAINE_ROW }]);
   await mockTable(page, 'food_dishes', [structuredClone(caesarRow)]);
   const deliveriesSent = await mockTable(page, 'food_deliveries', []);
+  const historySent = await mockTable(page, 'food_upload_history', []);
   await page.route('**/api/invoices/read', (route) => {
     const req = route.request();
     uploads.push({ contentType: req.headers()['content-type'] ?? '', auth: req.headers()['authorization'] ?? '', body: req.postDataBuffer() });
@@ -60,14 +61,14 @@ async function setup(page: Page, reply: { status?: number; json: unknown } = { j
   await page.getByRole('tab', { name: 'Ingredients' }).click();
   await expect(page.getByTestId('ingredient-row')).toHaveCount(2);
   await page.getByTestId('invoice-open').click();
-  return { uploads, ingredientsSent, deliveriesSent };
+  return { uploads, ingredientsSent, deliveriesSent, historySent };
 }
 
 const line = (page: Page, name: string) => page.getByTestId('invoice-line').filter({ has: page.locator(`input[value="${name}"]`) });
 
 test.describe('Scan an invoice', () => {
   test('new prices and new ingredients are checked line by line, then saved, with what they move', async ({ page }) => {
-    const { uploads, ingredientsSent, deliveriesSent } = await setup(page);
+    const { uploads, ingredientsSent, deliveriesSent, historySent } = await setup(page);
     await page.getByTestId('invoice-file').setInputFiles(PDF);
 
     await expect(page.getByTestId('invoice-review')).toHaveText('US Foods · 12/08/2026 · 5 lines');
@@ -123,6 +124,12 @@ test.describe('Scan an invoice', () => {
     const logged = deliveriesSent[0].body as { ingredient_id: string; packs: number; vendor: string }[];
     expect(logged.map((d) => d.packs)).toEqual([2, 1, 1, 1]);
     expect(logged[0]).toMatchObject({ ingredient_id: CHICKEN_ROW.id, vendor: 'US Foods', venue_id: TEST_VENUE.id });
+    // And filed under Invoices & sales: the vendor, the date on it, its lines and what it cost.
+    await expect.poll(() => historySent.length).toBe(1);
+    const filed = historySent[0].body as { kind: string; vendor: string; doc_date: string; lines: unknown[]; total: number };
+    expect(filed).toMatchObject({ kind: 'invoice', vendor: 'US Foods', doc_date: '2026-12-08', venue_id: TEST_VENUE.id });
+    expect(filed.lines).toHaveLength(4);
+    expect(filed.total).toBeGreaterThan(0);
   });
 
   test('an invoice being checked survives a reload, and clears once saved or thrown away', async ({ page }) => {

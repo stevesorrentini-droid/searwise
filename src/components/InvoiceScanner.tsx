@@ -26,6 +26,7 @@ import { SAMPLE_BEFORE, SAMPLE_DISHES, sampleRead } from '@/lib/sample-invoice';
 import { getSupabase } from '@/lib/supabase';
 import { MAX_UPLOAD_BYTES, TOO_BIG_UPLOAD } from '@/lib/uploads';
 import { uploadBigFile } from '@/lib/upload-client';
+import { fileUpload, invoiceUpload } from '@/lib/upload-history';
 import { useAuth } from './AuthProvider';
 import { useKitchen } from './KitchenProvider';
 import { useVenue } from './VenueProvider';
@@ -331,6 +332,11 @@ export default function InvoiceScanner() {
       } catch {
         deliveryError = "The prices are saved, but what came in couldn't be logged for your next count. Enter it as Received when you count.";
       }
+    }
+    // Filed under Invoices & sales: the vendor, the date on it, its lines and what it cost.
+    const savedLines = ticked.filter((l) => !failed[l.id]);
+    if (!step.sample && db && venueId && savedLines.length) {
+      void fileUpload(db, venueId, invoiceUpload({ vendor: step.vendor, invoiceDate: step.invoiceDate }, savedLines.map((l) => ({ name: l.name, quantity: l.quantity, cost: l.price }))));
     }
     if (summary.failed) {
       // Keep the lines that didn't save on screen, with why, so they can be fixed and saved again.

@@ -6,7 +6,7 @@
 import writeExcelFile, { type Cell, type SheetData } from 'write-excel-file/universal';
 import { jsPDF } from 'jspdf';
 import { autoTable } from 'jspdf-autotable';
-import { isHeading, type ColumnKind, type Report, type ReportCell, type ReportSection } from './export-report';
+import { isHeading, isSubtotal, type ColumnKind, type Report, type ReportCell, type ReportSection } from './export-report';
 
 const EXCEL_FORMAT: Partial<Record<ColumnKind, string>> = {
   money: '[$$-409]#,##0.00',
@@ -44,6 +44,8 @@ function sectionSheet(section: ReportSection): SheetData {
   for (const row of section.rows) {
     if (isHeading(row)) {
       data.push([{ value: row.heading, type: String, fontWeight: 'bold', backgroundColor: '#F7F3EC', columnSpan: section.columns.length }]);
+    } else if (isSubtotal(row)) {
+      data.push(row.subtotal.map((v, i) => excelCell(v, section.columns[i].kind, true)));
     } else {
       data.push(row.map((v, i) => excelCell(v, section.columns[i].kind)));
     }
@@ -166,29 +168,99 @@ export function toPdfBytes(report: Report): ArrayBuffer {
       top += 4 + wrapped.length * 11;
     }
     const numeric = section.columns.map((c) => c.kind !== 'text');
+    // Only the $ columns the section totals (Value, Gap $), never a per-unit price like Cost each.
+    const money = section.columns.map((c, i) => c.kind === 'money' && typeof section.total?.[i] === 'number');
+    const SHADE: [number, number, number] = [247, 243, 236];
     const body =
       section.rows.length === 0 && section.empty
         ? [[{ content: pdfText(section.empty), colSpan: section.columns.length, styles: { textColor: MUTED } }]]
         : section.rows.map((r) =>
             isHeading(r)
-              ? [{ content: pdfText(r.heading), colSpan: section.columns.length, styles: { fontStyle: 'bold' as const, fillColor: [247, 243, 236] as [number, number, number] } }]
-              : r.map((v, i) => pdfCell(v, section.columns[i].kind)),
+              ? [{ content: pdfText(r.heading), colSpan: section.columns.length, styles: { fontStyle: 'bold' as const, fillColor: SHADE } }]
+              : isSubtotal(r)
+                ? r.subtotal.map((v, i) => ({ content: pdfCell(v, section.columns[i].kind), styles: { fontStyle: 'bold' as const } }))
+                : r.map((v, i) => pdfCell(v, section.columns[i].kind)),
           );
-    autoTable(doc, {
+    const totalRow = section.total ? section.total.map((v, i) => pdfCell(v, section.columns[i].kind)) : null;
+    const options = (foot: string[][] | undefined, showFoot: 'lastPage' | 'everyPage') => ({
       startY: top + 6,
       margin: { left: margin, right: margin },
-      theme: 'grid',
+      theme: 'grid' as const,
       head: [section.columns.map((c) => pdfText(c.header))],
       body,
-      foot: section.total ? [section.total.map((v, i) => pdfCell(v, section.columns[i].kind))] : undefined,
-      showFoot: 'lastPage',
-      styles: { font: 'helvetica', fontSize: 8.5, textColor: INK, lineColor: RULE, lineWidth: 0.5, cellPadding: 4 },
-      headStyles: { fillColor: [239, 232, 219], textColor: INK, fontStyle: 'bold' },
-      footStyles: { fillColor: [247, 243, 236], textColor: INK, fontStyle: 'bold' },
+      foot,
+      showFoot,
+      rowPageBreak: 'avoid' as const,
+      styles: { font: 'helvetica' as const, fontSize: 8.5, textColor: INK, lineColor: RULE, lineWidth: 0.5, cellPadding: 4 },
+      headStyles: { fillColor: [239, 232, 219] as [number, number, number], textColor: INK, fontStyle: 'bold' as const },
+      footStyles: { fillColor: SHADE, textColor: INK, fontStyle: 'bold' as const },
       columnStyles: Object.fromEntries(numeric.map((n, i) => [i, n ? { halign: 'right' as const } : {}])),
+    });
+
+    // A table with $ totals that runs over a page gets a "Page total" and a running total at the
+    // foot of every page, so each printed page adds up on its own. A dry run on a scratch document
+    // tells whether it will run over.
+    let spansPages = false;
+    if (totalRow && money.some(Boolean) && section.rows.length > 0) {
+      const scratch = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'letter' });
+      autoTable(scratch, options([totalRow], 'lastPage'));
+      spansPages = scratch.getNumberOfPages() > 1;
+    }
+
+    if (!spansPages) {
+      autoTable(doc, {
+        ...options(totalRow ? [totalRow] : undefined, 'lastPage'),
+        didParseCell: (data) => {
+          // Totals and headers line up with their numbers.
+          if ((data.section === 'head' || data.section === 'foot') && numeric[data.column.index]) data.cell.styles.halign = 'right';
+        },
+      });
+      continue;
+    }
+
+    const lineRows = new Set(section.rows.flatMap((r, i) => (Array.isArray(r) ? [i] : [])));
+    const pageSums: number[][] = [];
+    let lastRowDrawn = -1;
+    const lastRow = body.length - 1;
+    const summed = new Set<string>();
+    autoTable(doc, {
+      ...options([section.columns.map((_, i) => (i === 0 ? 'Running total' : '')), totalRow!], 'everyPage'),
       didParseCell: (data) => {
-        // Totals and headers line up with their numbers.
         if ((data.section === 'head' || data.section === 'foot') && numeric[data.column.index]) data.cell.styles.halign = 'right';
+        if (data.section === 'foot' && data.row.index === 0) {
+          data.cell.styles.fillColor = [255, 255, 255];
+          data.cell.styles.fontStyle = 'normal';
+        }
+      },
+      didDrawCell: (data) => {
+        if (data.section !== 'body') return;
+        lastRowDrawn = Math.max(lastRowDrawn, data.row.index);
+        const c = data.column.index;
+        const key = `${data.row.index}:${c}`;
+        if (!money[c] || !lineRows.has(data.row.index) || summed.has(key)) return;
+        summed.add(key);
+        const v = (section.rows[data.row.index] as ReportCell[])[c];
+        if (typeof v !== 'number') return;
+        const sums = (pageSums[data.pageNumber - 1] ??= section.columns.map(() => 0));
+        sums[c] += v;
+      },
+      willDrawCell: (data) => {
+        if (data.section !== 'foot') return;
+        const page = data.pageNumber - 1;
+        const isLast = lastRowDrawn >= lastRow;
+        const c = data.column.index;
+        const here = pageSums[page]?.[c] ?? 0;
+        const soFar = pageSums.slice(0, page + 1).reduce((t, p) => t + (p?.[c] ?? 0), 0);
+        if (data.row.index === 0) {
+          // This page's own lines.
+          data.cell.text = [c === 0 ? 'Page total' : money[c] ? pdfCell(Math.round(here * 100) / 100, 'money') : ''];
+        } else if (!isLast) {
+          // Everything up to and including this page; the last page shows the report's total.
+          data.cell.text = [c === 0 ? 'Running total' : money[c] ? pdfCell(Math.round(soFar * 100) / 100, 'money') : ''];
+        } else {
+          // The foot's cells are the same on every page: put the total back.
+          data.cell.text = [totalRow![c]];
+        }
       },
     });
   }

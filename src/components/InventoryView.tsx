@@ -29,6 +29,7 @@ import type { ReportDish } from '@/lib/sales-report';
 import FoodCostView from './FoodCostView';
 import SalesByPeriod from './SalesByPeriod';
 import SalesUpload from './SalesUpload';
+import UploadsHistory from './UploadsHistory';
 import {
   autosaveText,
   deleteAccountDraft,
@@ -261,7 +262,10 @@ function InventoryScreen() {
   );
   // Dishes a sales report can be matched to: saved dishes (not sub-recipes), with their price.
   const reportDishes = useMemo<ReportDish[]>(
-    () => dishes.filter((d) => !isSub(d)).map((d) => ({ id: d.id, name: d.name || 'Untitled dish', detail: dishPrice(d) ? `$${dishPrice(d).toFixed(2)}` : '' })),
+    () =>
+      dishes
+        .filter((d) => !isSub(d))
+        .map((d) => ({ id: d.id, name: d.name || 'Untitled dish', detail: dishPrice(d) ? `$${dishPrice(d).toFixed(2)}` : '', price: dishPrice(d) || null })),
     [dishes],
   );
   const toSync = useRef<CountDraft | null | undefined>(undefined); // undefined: nothing waiting
@@ -724,6 +728,12 @@ function InventoryScreen() {
       />
 
       <FoodCostView counts={counts} dishes={dishes} ingredients={ingredients} />
+
+      {session && venueId && (
+        <section className="rounded-xl border border-line p-5">
+          <UploadsHistory userId={session.user.id} venueId={venueId} />
+        </section>
+      )}
 
       {counts.length > 1 && (
         <div>

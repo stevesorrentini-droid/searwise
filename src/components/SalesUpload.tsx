@@ -2,7 +2,9 @@
 
 import { useRef, useState } from 'react';
 import { track } from '@/lib/analytics';
-import { reportDay, soldByDish, cleanSalesRead, type ReportDish, type SalesReportLine } from '@/lib/sales-report';
+import { dishesForRequest, reportDay, soldByDish, cleanSalesRead, type ReportDish, type SalesReportLine } from '@/lib/sales-report';
+import { getSupabase } from '@/lib/supabase';
+import { fileUpload, salesUpload } from '@/lib/upload-history';
 import { readXlsx, parseCsv, toCsv, SpreadsheetError } from '@/lib/table-files';
 import { reportLabel } from '@/lib/sales-periods';
 import { useAuth } from './AuthProvider';
@@ -56,7 +58,7 @@ export default function SalesUpload({
     const excel = name.endsWith('.xlsx') || file.type === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
     const csv = /\.(csv|tsv|txt)$/.test(name) || file.type === 'text/csv';
     const form = new FormData();
-    form.append('dishes', JSON.stringify(dishes));
+    form.append('dishes', JSON.stringify(dishesForRequest(dishes)));
     if (venueId) form.append('venue', venueId);
     if (excel || csv) {
       setStep({ kind: 'reading', what: `Opening ${file.name}…` });
@@ -141,8 +143,12 @@ export default function SalesUpload({
             onClick={async () => {
               setApplying(true);
               try {
-                await onApply(soldByDish(step.lines), { from: step.from, to: step.to }, step.fileName);
+                const sold = soldByDish(step.lines);
+                await onApply(sold, { from: step.from, to: step.to }, step.fileName);
                 track('sales_report_applied', { dishes: matched });
+                // Filed under Invoices & sales: what the plates sold for, at their menu prices.
+                const db = getSupabase();
+                if (db && venueId) void fileUpload(db, venueId, salesUpload(sold, dishes, { from: step.from, to: step.to }, step.fileName));
                 setStep({ kind: 'idle' });
               } catch (e) {
                 setStep({ kind: 'idle', error: e instanceof Error ? e.message : "Couldn't use the report. Try again." });

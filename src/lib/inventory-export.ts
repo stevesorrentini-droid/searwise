@@ -8,6 +8,7 @@ import { UNIT_LABELS } from './costing';
 import { CATEGORY_LABELS } from './ingredients';
 import { byArea, countValue, expectedUsage, lineValue, onHand, orderList, summarizeVariance, usageBetween, variance, type FoodCount } from './inventory';
 import type { Dish } from './dishes';
+import { dishPrice } from './food-cost';
 import type { Ingredient } from './ingredients';
 import type { InventoryTotals } from './combined-report';
 import { col, longDate, pct, round, usd, type Report, type ReportCell, type ReportRow, type ReportSection } from './export-report';
@@ -63,6 +64,7 @@ export function inventoryReport(count: FoodCount, previous: FoodCount | null, in
   const orders = orderList(count.lines, parById);
   const orderTotal = orders.reduce((s, o) => s + o.cost, 0);
   const totals = inventoryTotals(count, previous, ingredients, dishes);
+  const priceById = new Map(count.lines.map((l) => [l.ingredientId, l.price]));
   const pack = (size: number, unit: keyof typeof UNIT_LABELS) => `${round(size, 3)} ${UNIT_LABELS[unit]}`;
 
   const sections: ReportSection[] = [
@@ -97,6 +99,8 @@ export function inventoryReport(count: FoodCount, previous: FoodCount | null, in
           parById.get(l.ingredientId) ?? null,
           l.received || null,
         ]),
+        // Each area's own $ total, so a page of the walk-in ends with what it's worth.
+        { subtotal: [`${label} total`, null, null, null, null, null, null, null, round(lines.reduce((sum, l) => sum + lineValue(l), 0), 2), null, null] },
       ]),
       total: ['Total', null, null, null, null, null, null, null, round(value.total, 2), null, null],
       empty: 'Nothing was counted.',
@@ -146,6 +150,8 @@ export function inventoryReport(count: FoodCount, previous: FoodCount | null, in
         col('Used', 'units', 9),
         col('Sales explain', 'units', 12),
         col('Gap', 'units', 9),
+        col('Used $', 'money', 11),
+        col('Sales explain $', 'money', 14),
         col('Gap $', 'money', 11),
         col('Gap %', 'percent', 8),
       ],
@@ -160,25 +166,59 @@ export function inventoryReport(count: FoodCount, previous: FoodCount | null, in
           amount(g.used, g.packSize),
           amount(g.expected, g.packSize),
           amount(g.gap, g.packSize),
+          round(g.used * (priceById.get(g.ingredientId) ?? 0), 2),
+          round(g.expected * (priceById.get(g.ingredientId) ?? 0), 2),
           round(g.gapValue, 2),
           g.gapPct,
         ];
       }),
-      total: ['Total', null, null, null, null, null, null, null, round(gaps.reduce((s, g) => s + g.gapValue, 0), 2), null],
+      total: [
+        'Total',
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        round(gaps.reduce((s, g) => s + g.used * (priceById.get(g.ingredientId) ?? 0), 0), 2),
+        round(gaps.reduce((s, g) => s + g.expected * (priceById.get(g.ingredientId) ?? 0), 0), 2),
+        round(gaps.reduce((s, g) => s + g.gapValue, 0), 2),
+        null,
+      ],
       empty: 'Nothing was used between the two counts.',
     });
+    const dishById = new Map(dishes.map((d) => [d.id, d]));
+    const sold = count.sales
+      .filter((s) => s.sold > 0)
+      .map((s) => {
+        const price = dishPrice(dishById.get(s.dishId)) || null;
+        return { ...s, price, value: price === null ? null : round(s.sold * price, 2) };
+      });
+    const salesValue = sold.reduce((sum, s) => sum + (s.value ?? 0), 0);
     sections.push({
       title: 'Plates sold',
-      note: withSales ? undefined : 'No plates sold were entered for this count.',
-      columns: [col('Dish', 'text', 30), col('Sold', 'count', 8)],
-      rows: count.sales.filter((s) => s.sold > 0).map((s) => [s.name || 'Untitled dish', s.sold]),
+      note: withSales
+        ? sold.some((s) => s.price === null)
+          ? 'Dishes with no menu price show no $ (add one on Plate cost).'
+          : undefined
+        : 'No plates sold were entered for this count.',
+      columns: [col('Dish', 'text', 30), col('Sold', 'count', 8), col('Price each', 'money', 11), col('Sales $', 'money', 12)],
+      rows: sold.map((s) => [s.name || 'Untitled dish', s.sold, s.price, s.value]),
+      total: sold.length ? ['Total', sold.reduce((sum, s) => sum + s.sold, 0), null, round(salesValue, 2)] : undefined,
     });
+
     summary.push(['Used since last count', usd(totals.used ?? 0)]);
     if (totals.explained !== null && totals.unaccounted !== null) {
       summary.push(
         ['Sales explain', usd(totals.explained)],
         ['Unaccounted', `${usd(totals.unaccounted)}${(totals.used ?? 0) > 0 ? ` (${pct(Math.max(0, totals.unaccounted) / (totals.used as number))} of use)` : ''}`],
       );
+    }
+    // What the plates sold brought in, and food cost: used over sales.
+    if (salesValue > 0) {
+      summary.push(['Sales', usd(salesValue)]);
+      if ((totals.used ?? 0) > 0) summary.push(['Food cost', pct((totals.used as number) / salesValue)]);
     }
   }
 
