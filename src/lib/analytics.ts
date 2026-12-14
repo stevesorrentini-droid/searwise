@@ -23,6 +23,11 @@ type Events = {
   venue_added: { venues: number };
   /** Team access: a link made, opened, used; someone removed or leaving. */
   inventory_draft_resumed: { counted: number };
+  sales_report_started: { kind: string };
+  sales_report_read: { lines: number; matched: number };
+  sales_report_applied: { dishes: number };
+  sales_report_saved: { dishes: number; where: 'count' | 'next_count' };
+  food_cost_compare_viewed: { grain: string; category: string };
   team_invite_created: { role: 'manager' | 'staff' };
   team_invite_opened: { signed_in: boolean };
   team_joined: { role: string };

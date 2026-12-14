@@ -22,7 +22,13 @@ import {
   type FoodCount,
   type SaleLine,
 } from '@/lib/inventory';
-import { deleteCount, insertCount, listCounts, listDeliveries, type Delivery } from '@/lib/inventory-db';
+import { deleteCount, insertCount, listCounts, listDeliveries, updateCountSales, type Delivery } from '@/lib/inventory-db';
+import { loadPendingSales, storePendingSales, type PendingSales } from '@/lib/pending-sales';
+import { dishPrice } from '@/lib/food-cost';
+import type { ReportDish } from '@/lib/sales-report';
+import FoodCostView from './FoodCostView';
+import SalesByPeriod from './SalesByPeriod';
+import SalesUpload from './SalesUpload';
 import {
   autosaveText,
   deleteAccountDraft,
@@ -240,6 +246,24 @@ function InventoryScreen() {
   // closed tab or a switch to another phone. `waiting` is one found when the page opens.
   const [autosave, setAutosave] = useState<AutosaveState>({ kind: 'idle' });
   const [waiting, setWaiting] = useState<CountDraft | null>(null);
+  // Sales uploaded for a period not counted yet: they go on the next count saved.
+  const [pending, setPendingState] = useState<PendingSales | null>(null);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- read once per venue, from this device
+    setPendingState(loadPendingSales(venueId));
+  }, [venueId]);
+  const setPending = useCallback(
+    (p: PendingSales | null) => {
+      setPendingState(p);
+      storePendingSales(venueId, p);
+    },
+    [venueId],
+  );
+  // Dishes a sales report can be matched to: saved dishes (not sub-recipes), with their price.
+  const reportDishes = useMemo<ReportDish[]>(
+    () => dishes.filter((d) => !isSub(d)).map((d) => ({ id: d.id, name: d.name || 'Untitled dish', detail: dishPrice(d) ? `$${dishPrice(d).toFixed(2)}` : '' })),
+    [dishes],
+  );
   const toSync = useRef<CountDraft | null | undefined>(undefined); // undefined: nothing waiting
   const syncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const syncing = useRef(false);
@@ -408,7 +432,7 @@ function InventoryScreen() {
     setView({
       kind: 'counting',
       lines: ingredients.map((i) => lineFor(i, received.get(i.id) ?? 0)),
-      sales: latest ? dishes.filter((d) => !isSub(d)).map((d) => ({ dishId: d.id, name: d.name, sold: 0 })) : [],
+      sales: latest || pending ? dishes.filter((d) => !isSub(d)).map((d) => ({ dishId: d.id, name: d.name, sold: pending?.sold[d.id] ?? 0 })) : [],
       note: '',
       date: today(),
       hasPrevious: Boolean(latest),
@@ -448,8 +472,9 @@ function InventoryScreen() {
       const sales = view.sales.filter((s) => s.sold > 0);
       const saved = await insertCount(db, venueId, { countedAt, note: view.note.trim(), lines: view.lines, sales });
       track('inventory_count_saved', { lines: view.lines.length, with_sales: sales.length > 0 });
-      // Saved as a real count: the draft is done with.
+      // Saved as a real count: the draft is done with, and so are sales that were waiting for it.
       discard();
+      if (pending && sales.length) setPending(null);
       setData((d) => (d ? { ...d, counts: [saved, ...d.counts].sort((a, b) => Date.parse(b.countedAt) - Date.parse(a.countedAt)) } : d));
       setView({ kind: 'home', openId: saved.id });
     } catch (e) {
@@ -565,6 +590,11 @@ function InventoryScreen() {
           <div className="flex flex-col gap-2 rounded-xl border border-line bg-panel p-4">
             <h3 className="text-xs uppercase tracking-wider text-copper">Plates sold since your last count</h3>
             <p className="text-sm text-muted">From your POS product mix. Leave blank to see usage without the sales comparison.</p>
+            <SalesUpload
+              dishes={reportDishes}
+              applyLabel={(n) => `Fill in ${n} dish${n === 1 ? '' : 'es'} sold`}
+              onApply={(sold) => setView({ ...view, sales: view.sales.map((x) => ({ ...x, sold: sold[x.dishId] ?? x.sold })) })}
+            />
             <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {view.sales.map((s) => (
                 <li key={s.dishId} className="flex items-center justify-between gap-3">
@@ -678,6 +708,22 @@ function InventoryScreen() {
       )}
 
       {openCount && <CountReport key={openCount.id} count={openCount} counts={counts} venueName={venueName} venueId={venueId} onDelete={() => remove(openCount.id)} canChange={canEdit || !openCount.userId || openCount.userId === session?.user.id} />}
+
+      <SalesByPeriod
+        counts={counts}
+        dishes={reportDishes}
+        pending={pending}
+        canChange={(c) => canEdit || !c.userId || c.userId === session?.user.id}
+        onPending={setPending}
+        onSaveToCount={async (countId, sales) => {
+          const db = getSupabase();
+          if (!db) throw new Error('Accounts are not available right now.');
+          const saved = await updateCountSales(db, countId, sales);
+          setData((d) => (d ? { ...d, counts: d.counts.map((c) => (c.id === countId ? { ...c, sales: saved.sales } : c)) } : d));
+        }}
+      />
+
+      <FoodCostView counts={counts} dishes={dishes} ingredients={ingredients} />
 
       {counts.length > 1 && (
         <div>

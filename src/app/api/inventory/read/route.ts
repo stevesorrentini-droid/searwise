@@ -1,6 +1,7 @@
 import { MAX_AI_TEXT } from '@/lib/inventory-import';
 import { MAX_INVOICE_BYTES } from '@/lib/invoice';
 import { takeUpload } from '@/lib/server/uploads';
+import { inBatches, splitIntoParts } from '@/lib/read-parts';
 import { errorResponse, getAdminDb, userFromRequest } from '@/lib/server/auth';
 import { getAnthropic } from '@/lib/server/invoice-ai';
 import { readInventoryWithAI, type InventorySource } from '@/lib/server/inventory-ai';
@@ -11,6 +12,8 @@ export const maxDuration = 300;
 
 /** AI reads per account per day, shared with invoice scans (the same log table). */
 const DAILY_READ_LIMIT = 30;
+/** Parts of a long sheet read at once. */
+const PARALLEL_PARTS = 6;
 const FILE_TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'] as const;
 
 /**
@@ -78,7 +81,22 @@ export async function POST(req: Request) {
   }
 
   try {
-    const raw = await readInventoryWithAI(ai, source);
+    let raw: unknown;
+    if (source.kind === 'text') {
+      // A long sheet is read in parts side by side (each part keeps its headings), then put back together.
+      const textSource = source;
+      const { parts } = splitIntoParts(textSource.text);
+      if (parts.length <= 1) raw = await readInventoryWithAI(ai, textSource);
+      else {
+        const results = await inBatches(
+          parts.map((text) => () => readInventoryWithAI(ai, { ...textSource, text }).catch((err: unknown) => ({ failed: err }))),
+          PARALLEL_PARTS,
+        );
+        const read = results.filter((r) => !(r && typeof r === 'object' && 'failed' in r)) as { inventory_date?: unknown; rows?: unknown[] }[];
+        if (read.length === 0) throw (results[0] as { failed: unknown }).failed;
+        raw = { inventory_date: read.find((r) => r.inventory_date)?.inventory_date ?? '', rows: read.flatMap((r) => (Array.isArray(r.rows) ? r.rows : [])) };
+      }
+    } else raw = await readInventoryWithAI(ai, source);
     const rows = raw && typeof raw === 'object' && Array.isArray((raw as { rows?: unknown }).rows) ? (raw as { rows: unknown[] }).rows : [];
     await db.from('food_invoice_scans').insert({ user_id: user.id, media_type: mediaType, bytes, line_count: rows.length });
     return Response.json(raw);

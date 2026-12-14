@@ -49,6 +49,13 @@ export async function insertCount(db: SupabaseClient, venueId: string, count: Om
   return countFromRow(data);
 }
 
+/** Puts plates sold on a saved count (a sales report for its period, or fixing them by hand). */
+export async function updateCountSales(db: SupabaseClient, id: string, sales: SaleLine[]): Promise<FoodCount> {
+  const { data, error } = await db.from('food_counts').update({ sales }).eq('id', id).select(COUNT_COLUMNS).single();
+  if (error) throw new Error(error.message);
+  return countFromRow(data);
+}
+
 export async function deleteCount(db: SupabaseClient, id: string): Promise<void> {
   const { error } = await db.from('food_counts').delete().eq('id', id);
   if (error) throw new Error(error.message);
