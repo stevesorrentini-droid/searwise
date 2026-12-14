@@ -65,6 +65,7 @@ test.describe('Autosave', () => {
     await page.getByTestId('count-later').click();
     await expect(page.getByTestId('count-waiting')).toContainText('1 of 2 items counted');
     await page.reload();
+    await page.locator('[data-hydrated="true"]').waitFor({ state: 'attached' });
     await page.getByRole('tab', { name: 'Inventory' }).click();
     await expect(page.getByTestId('count-waiting')).toBeVisible();
     await page.getByTestId('count-resume').click();
@@ -117,6 +118,7 @@ test.describe('Autosave', () => {
     await page.getByTestId('count-discard').click();
     await expect(page.getByTestId('count-waiting')).toHaveCount(0);
     await page.reload();
+    await page.locator('[data-hydrated="true"]').waitFor({ state: 'attached' });
     await page.getByRole('tab', { name: 'Inventory' }).click();
     await expect(page.getByTestId('count-start')).toBeVisible();
     await expect(page.getByTestId('count-waiting')).toHaveCount(0);

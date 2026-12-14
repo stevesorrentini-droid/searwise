@@ -1,6 +1,7 @@
 import { cleanInvoice, INVOICE_TYPES, MAX_INVOICE_BYTES, type InvoiceMediaType } from '@/lib/invoice';
 import { errorResponse, getAdminDb, userFromRequest } from '@/lib/server/auth';
 import { getAnthropic, readInvoiceWithAI } from '@/lib/server/invoice-ai';
+import { takeUpload } from '@/lib/server/uploads';
 import { hasSearwisePro, PRO_ONLY, teamVenue } from '@/lib/server/pro';
 
 // Reading a 2-page invoice usually takes 10 to 30 seconds.
@@ -19,19 +20,22 @@ export async function POST(req: Request) {
   if (!user) return errorResponse(401, 'Sign in first, then try again.');
 
   let file: File | null = null;
+  // A file of up to 4 MB comes with the request; a bigger one was put in Storage first (lib/uploads.ts).
+  let upload: FormDataEntryValue | null = null;
   let venueField: unknown = null;
   try {
     const form = await req.formData();
     const value = form.get('file');
     file = value instanceof File ? value : null;
+    upload = form.get('upload');
     venueField = form.get('venue');
   } catch {
     file = null;
   }
   if (!(await hasSearwisePro(db, user.id, await teamVenue(db, user.id, venueField)))) return errorResponse(402, PRO_ONLY.invoices);
-  if (!file) return errorResponse(400, 'Choose a photo or PDF of the invoice.');
-  if (!(INVOICE_TYPES as readonly string[]).includes(file.type)) return errorResponse(415, 'Use a photo (JPG or PNG) or a PDF.');
-  if (file.size > MAX_INVOICE_BYTES) return errorResponse(413, 'That file is over 4 MB. Try a smaller PDF or a photo.');
+  if (!file && typeof upload !== 'string') return errorResponse(400, 'Choose a photo or PDF of the invoice.');
+  if (file && !(INVOICE_TYPES as readonly string[]).includes(file.type)) return errorResponse(415, 'Use a photo (JPG or PNG) or a PDF.');
+  if (file && file.size > MAX_INVOICE_BYTES) return errorResponse(413, 'That file is over 4 MB. Try a smaller PDF or a photo.');
 
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
   const { count, error: countError } = await db
@@ -49,11 +53,15 @@ export async function POST(req: Request) {
     return errorResponse(429, `That's ${DAILY_SCAN_LIMIT} invoices today, the daily limit. Try again tomorrow.`);
   }
 
+  const source = file
+    ? { base64: Buffer.from(await file.arrayBuffer()).toString('base64'), mediaType: file.type as InvoiceMediaType, bytes: file.size }
+    : await takeUpload(req, user.id, upload);
+  if ('error' in source) return errorResponse(source.status, source.error);
+
   try {
-    const base64 = Buffer.from(await file.arrayBuffer()).toString('base64');
-    const raw = await readInvoiceWithAI(ai, { base64, mediaType: file.type as InvoiceMediaType });
+    const raw = await readInvoiceWithAI(ai, { base64: source.base64, mediaType: source.mediaType });
     const invoice = cleanInvoice(raw);
-    await db.from('food_invoice_scans').insert({ user_id: user.id, media_type: file.type, bytes: file.size, line_count: invoice.lines.length });
+    await db.from('food_invoice_scans').insert({ user_id: user.id, media_type: source.mediaType, bytes: source.bytes, line_count: invoice.lines.length });
     return Response.json(invoice);
   } catch (err) {
     console.error('Invoice read failed', err);

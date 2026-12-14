@@ -25,7 +25,7 @@ import { parseAmount } from '@/lib/parse';
 import { getSupabase } from '@/lib/supabase';
 import { parseCsv, readXlsx, SpreadsheetError, toCsv, type Grid } from '@/lib/table-files';
 import { useAuth } from './AuthProvider';
-import { prepareFile } from './InvoiceScanner';
+import { attachFile, prepareFile } from './InvoiceScanner';
 import { useKitchen } from './KitchenProvider';
 import { useVenue } from './VenueProvider';
 import { ErrorText, UnitSelect, inputClass } from './ui';
@@ -199,7 +199,11 @@ export default function InventoryImport({ onSaved, onClose }: { onSaved: (count:
     const prepared = await prepareFile(file);
     if ('error' in prepared) return setStep({ kind: 'pick', error: prepared.error });
     const body = new FormData();
-    body.append('file', prepared.blob, prepared.name);
+    try {
+      await attachFile(body, prepared, session?.user.id, () => setStep({ kind: 'reading', what: `Uploading ${file.name}…` }));
+    } catch (e) {
+      return setStep({ kind: 'pick', error: e instanceof Error ? e.message : "Couldn't upload that file. Try again." });
+    }
     await readWithAI(body, file.name);
   }
 

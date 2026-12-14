@@ -24,6 +24,8 @@ import { parseAmount } from '@/lib/parse';
 import { applyUpdates, priceRiseReport, type PriceAlertReport } from '@/lib/price-alerts';
 import { SAMPLE_BEFORE, SAMPLE_DISHES, sampleRead } from '@/lib/sample-invoice';
 import { getSupabase } from '@/lib/supabase';
+import { MAX_UPLOAD_BYTES, TOO_BIG_UPLOAD } from '@/lib/uploads';
+import { uploadBigFile } from '@/lib/upload-client';
 import { useAuth } from './AuthProvider';
 import { useKitchen } from './KitchenProvider';
 import { useVenue } from './VenueProvider';
@@ -57,7 +59,7 @@ function keepReview(venueId: string | null, kept: KeptReview | null) {
 type Step =
   | { kind: 'closed' }
   | { kind: 'pick'; error?: string }
-  | { kind: 'reading' }
+  | { kind: 'reading'; uploading?: boolean }
   | { kind: 'review'; vendor: string; invoiceDate: string; sample: boolean; error?: string }
   | {
       kind: 'done';
@@ -78,10 +80,13 @@ const CATEGORY_OPTIONS: { value: LineCategory; label: string }[] = [
 
 const signed = (n: number) => `${n >= 0 ? '+' : '−'}${Math.round(Math.abs(n) * 100)}%`;
 
-/** Photos are shrunk in the browser (max 2400 px, JPEG) so they upload fast and fit the 4 MB limit. */
+/**
+ * Photos are shrunk in the browser (max 2400 px, JPEG) so they upload fast. PDFs go as they are, up
+ * to 20 MB: over 4 MB they go through Storage first (attachFile).
+ */
 export async function prepareFile(file: File): Promise<{ blob: Blob; name: string } | { error: string }> {
   if (file.type === 'application/pdf') {
-    return file.size > MAX_INVOICE_BYTES ? { error: 'That PDF is over 4 MB. Try a smaller one, or a photo of each page.' } : { blob: file, name: file.name };
+    return file.size > MAX_UPLOAD_BYTES ? { error: TOO_BIG_UPLOAD } : { blob: file, name: file.name };
   }
   if (!file.type.startsWith('image/')) return { error: 'Use a photo (JPG or PNG) or a PDF.' };
   try {
@@ -93,11 +98,26 @@ export async function prepareFile(file: File): Promise<{ blob: Blob; name: strin
     canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
     if (!blob) throw new Error('no blob');
-    if (blob.size > MAX_INVOICE_BYTES) return { error: 'That photo is too large. Try again a little further away.' };
+    if (blob.size > MAX_UPLOAD_BYTES) return { error: 'That photo is too large. Try again a little further away.' };
     return { blob, name: 'invoice.jpg' };
   } catch {
     return { error: "That photo format can't be opened here. Try a JPG or PNG, or the PDF." };
   }
+}
+
+/**
+ * Puts a prepared file on a request: with it, up to 4 MB; bigger (up to 20 MB) it goes straight to
+ * the person's own Storage folder first (Vercel takes about 4.5 MB per request), and the request
+ * carries where. Throws a message fit to show.
+ */
+export async function attachFile(form: FormData, prepared: { blob: Blob; name: string }, userId: string | null | undefined, onUploading?: () => void): Promise<void> {
+  if (prepared.blob.size <= MAX_INVOICE_BYTES) {
+    form.append('file', prepared.blob, prepared.name);
+    return;
+  }
+  if (!userId) throw new Error('Sign in first, then try again.');
+  onUploading?.();
+  form.append('upload', await uploadBigFile(prepared.blob, userId));
 }
 
 /** A number field that keeps what you type ("3.") while passing the parsed value up. */
@@ -228,7 +248,11 @@ export default function InvoiceScanner() {
     if ('error' in prepared) return setStep({ kind: 'pick', error: prepared.error });
     setStep({ kind: 'reading' });
     const form = new FormData();
-    form.append('file', prepared.blob, prepared.name);
+    try {
+      await attachFile(form, prepared, session?.user.id, () => setStep({ kind: 'reading', uploading: true }));
+    } catch (e) {
+      return setStep({ kind: 'pick', error: e instanceof Error ? e.message : "Couldn't upload that file. Try again." });
+    }
     if (venueId) form.append('venue', venueId);
     let res: Response;
     try {
@@ -372,7 +396,7 @@ export default function InvoiceScanner() {
           </div>
         ) : (
           <div className="flex flex-col gap-3">
-            <p className="text-sm text-muted">A clear, flat photo works, or the PDF your vendor emails. Up to 4 MB.</p>
+            <p className="text-sm text-muted">A clear, flat photo works, or the PDF your vendor emails. Up to 20 MB.</p>
             <input
               ref={fileInput}
               type="file"
@@ -391,7 +415,7 @@ export default function InvoiceScanner() {
 
       {step.kind === 'reading' && (
         <p className="text-sm text-cream" role="status" data-testid="invoice-reading">
-          Reading your invoice… This usually takes 10 to 30 seconds.
+          {step.uploading ? 'Uploading your file… then reading it, which usually takes 10 to 30 seconds.' : 'Reading your invoice… This usually takes 10 to 30 seconds.'}
         </p>
       )}
 

@@ -1,5 +1,6 @@
 import { MAX_AI_TEXT } from '@/lib/inventory-import';
 import { MAX_INVOICE_BYTES } from '@/lib/invoice';
+import { takeUpload } from '@/lib/server/uploads';
 import { errorResponse, getAdminDb, userFromRequest } from '@/lib/server/auth';
 import { getAnthropic } from '@/lib/server/invoice-ai';
 import { readInventoryWithAI, type InventorySource } from '@/lib/server/inventory-ai';
@@ -33,6 +34,8 @@ export async function POST(req: Request) {
   if (!(await hasSearwisePro(db, user.id, await teamVenue(db, user.id, form.get('venue'))))) return errorResponse(402, PRO_ONLY.inventory);
   const file = form.get('file');
   const text = form.get('text');
+  // A PDF or photo over 4 MB was put in Storage by the browser first (lib/uploads.ts).
+  const upload = form.get('upload');
   let source: InventorySource;
   let mediaType: string;
   let bytes: number;
@@ -48,6 +51,12 @@ export async function POST(req: Request) {
     source = { kind: 'file', base64: Buffer.from(await file.arrayBuffer()).toString('base64'), mediaType: file.type as (typeof FILE_TYPES)[number] };
     mediaType = `inventory:${file.type}`;
     bytes = file.size;
+  } else if (typeof upload === 'string' && upload) {
+    const taken = await takeUpload(req, user.id, upload);
+    if ('error' in taken) return errorResponse(taken.status, taken.error);
+    source = { kind: 'file', base64: taken.base64, mediaType: taken.mediaType };
+    mediaType = `inventory:${taken.mediaType}`;
+    bytes = taken.bytes;
   } else {
     return errorResponse(400, 'Choose a file to read.');
   }
