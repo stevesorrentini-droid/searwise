@@ -22,9 +22,15 @@ export interface ReportHeading {
   heading: string;
 }
 
-export type ReportRow = ReportCell[] | ReportHeading;
+/** A bold row that closes a group, e.g. "Walk-in cooler total" with the group's $. */
+export interface ReportSubtotal {
+  subtotal: ReportCell[];
+}
 
-export const isHeading = (row: ReportRow): row is ReportHeading => !Array.isArray(row);
+export type ReportRow = ReportCell[] | ReportHeading | ReportSubtotal;
+
+export const isHeading = (row: ReportRow): row is ReportHeading => !Array.isArray(row) && 'heading' in row;
+export const isSubtotal = (row: ReportRow): row is ReportSubtotal => !Array.isArray(row) && 'subtotal' in row;
 
 export interface ReportSection {
   /** Also the Excel sheet name (31 characters at most). */
@@ -82,7 +88,7 @@ export function reportRowsForPaste(report: Report): (string | number)[][] {
     if (s.note) rows.push([s.note]);
     rows.push(s.columns.map((c) => c.header));
     if (s.rows.length === 0 && s.empty) rows.push([s.empty]);
-    for (const r of s.rows) rows.push(isHeading(r) ? [r.heading] : r.map(cell));
+    for (const r of s.rows) rows.push(isHeading(r) ? [r.heading] : isSubtotal(r) ? r.subtotal.map(cell) : r.map(cell));
     if (s.total) rows.push(s.total.map(cell));
   }
   return rows;

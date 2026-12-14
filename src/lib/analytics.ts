@@ -3,7 +3,7 @@
  * Until PostHog is added to Searwise, track() does nothing; screens call it now so the events are
  * already in place when it's switched on.
  */
-export type SignInSource = 'header' | 'save_dish' | 'ingredients' | 'invoice' | 'inventory' | 'mise';
+export type SignInSource = 'header' | 'save_dish' | 'ingredients' | 'invoice' | 'inventory' | 'mise' | 'team_invite';
 
 type Events = {
   sign_in_opened: { from: SignInSource };
@@ -21,6 +21,23 @@ type Events = {
   the_pass_viewed: { venues: number };
   venue_opened: { from: 'the_pass'; venues: number };
   venue_added: { venues: number };
+  /** Team access: a link made, opened, used; someone removed or leaving. */
+  inventory_draft_resumed: { counted: number };
+  sales_report_started: { kind: string };
+  sales_report_read: { lines: number; matched: number };
+  sales_report_applied: { dishes: number };
+  sales_report_saved: { dishes: number; where: 'count' | 'next_count' };
+  food_cost_compare_viewed: { grain: string; category: string };
+  uploads_opened: { uploads: number };
+  uploads_view_changed: { grain: string; show: string };
+  uploads_exported: { format: string };
+  upload_deleted: { kind: string };
+  team_invite_created: { role: 'manager' | 'staff' };
+  team_invite_opened: { signed_in: boolean };
+  team_joined: { role: string };
+  team_join_failed: Record<string, never>;
+  team_member_removed: { self: boolean };
+  team_role_changed: { role: 'manager' | 'staff' };
   app_switch_arrived: Record<string, never>;
   inventory_count_saved: { lines: number; with_sales: boolean };
   deliveries_logged: { lines: number };

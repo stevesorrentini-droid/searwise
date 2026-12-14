@@ -18,6 +18,8 @@ export const TEST_USER_ID = '00000000-0000-4000-8000-000000000001';
 
 export const TEST_VENUE = {
   id: '99999999-9999-4999-8999-999999999999',
+  // The owner: the signed-in test account, unless a team test says otherwise.
+  user_id: TEST_USER_ID,
   name: 'Test Kitchen',
   created_at: '2026-01-01T00:00:00Z',
 };
@@ -69,13 +71,20 @@ export async function mockEmailSignIn(page: Page, email: string) {
   return requests;
 }
 
-export async function mockVenues(page: Page, venues: (typeof TEST_VENUE)[]) {
+/**
+ * A fake venues table. `members` is the signed-in person's memberships in other people's venues
+ * (none by default).
+ */
+export async function mockVenues(page: Page, venues: (typeof TEST_VENUE)[], members: { venue_id: string; role: 'manager' | 'staff' }[] = []) {
+  await page.route(`${API}/rest/v1/venue_members**`, (route: Route) =>
+    route.request().method() === 'GET' ? route.fulfill({ json: members.map((m) => ({ ...m, user_id: TEST_USER_ID })) }) : route.fulfill({ status: 204 }),
+  );
   await page.route(`${API}/rest/v1/venues**`, async (route: Route) => {
     const req = route.request();
     if (req.method() === 'GET') return route.fulfill({ json: venues });
     if (req.method() === 'POST') {
       const body = req.postDataJSON() as { name: string };
-      const venue = { ...TEST_VENUE, id: `00000000-0000-4000-8000-${String(venues.length + 1).padStart(12, '0')}`, name: body.name };
+      const venue = { ...TEST_VENUE, user_id: TEST_USER_ID, id: `00000000-0000-4000-8000-${String(venues.length + 1).padStart(12, '0')}`, name: body.name };
       venues.push(venue);
       return route.fulfill({ status: 201, json: venue });
     }
@@ -91,7 +100,7 @@ export type Sent = { method: string; url: string; body: unknown };
  */
 export async function mockTable(
   page: Page,
-  table: 'food_ingredients' | 'food_dishes' | 'food_counts' | 'food_deliveries' | 'food_notes' | 'inventory_counts',
+  table: 'food_ingredients' | 'food_dishes' | 'food_counts' | 'food_deliveries' | 'food_notes' | 'inventory_counts' | 'food_upload_history',
   rows: Record<string, unknown>[],
 ) {
   const sent: Sent[] = [];

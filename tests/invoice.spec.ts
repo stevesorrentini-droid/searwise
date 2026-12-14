@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { mockTable, openApp, signInAs, TEST_VENUE } from './helpers';
+import { API, TEST_USER_ID, TEST_VENUE, mockTable, openApp, signInAs } from './helpers';
 
 /**
  * Scan an invoice, tested without calling the AI: /api/invoices/read is answered by a mock that
@@ -51,6 +51,7 @@ async function setup(page: Page, reply: { status?: number; json: unknown } = { j
   const ingredientsSent = await mockTable(page, 'food_ingredients', [{ ...CHICKEN_ROW }, { ...ROMAINE_ROW }]);
   await mockTable(page, 'food_dishes', [structuredClone(caesarRow)]);
   const deliveriesSent = await mockTable(page, 'food_deliveries', []);
+  const historySent = await mockTable(page, 'food_upload_history', []);
   await page.route('**/api/invoices/read', (route) => {
     const req = route.request();
     uploads.push({ contentType: req.headers()['content-type'] ?? '', auth: req.headers()['authorization'] ?? '', body: req.postDataBuffer() });
@@ -60,14 +61,14 @@ async function setup(page: Page, reply: { status?: number; json: unknown } = { j
   await page.getByRole('tab', { name: 'Ingredients' }).click();
   await expect(page.getByTestId('ingredient-row')).toHaveCount(2);
   await page.getByTestId('invoice-open').click();
-  return { uploads, ingredientsSent, deliveriesSent };
+  return { uploads, ingredientsSent, deliveriesSent, historySent };
 }
 
 const line = (page: Page, name: string) => page.getByTestId('invoice-line').filter({ has: page.locator(`input[value="${name}"]`) });
 
 test.describe('Scan an invoice', () => {
   test('new prices and new ingredients are checked line by line, then saved, with what they move', async ({ page }) => {
-    const { uploads, ingredientsSent, deliveriesSent } = await setup(page);
+    const { uploads, ingredientsSent, deliveriesSent, historySent } = await setup(page);
     await page.getByTestId('invoice-file').setInputFiles(PDF);
 
     await expect(page.getByTestId('invoice-review')).toHaveText('US Foods · 12/08/2026 · 5 lines');
@@ -123,6 +124,35 @@ test.describe('Scan an invoice', () => {
     const logged = deliveriesSent[0].body as { ingredient_id: string; packs: number; vendor: string }[];
     expect(logged.map((d) => d.packs)).toEqual([2, 1, 1, 1]);
     expect(logged[0]).toMatchObject({ ingredient_id: CHICKEN_ROW.id, vendor: 'US Foods', venue_id: TEST_VENUE.id });
+    // And filed under Invoices & sales: the vendor, the date on it, its lines and what it cost.
+    await expect.poll(() => historySent.length).toBe(1);
+    const filed = historySent[0].body as { kind: string; vendor: string; doc_date: string; lines: unknown[]; total: number };
+    expect(filed).toMatchObject({ kind: 'invoice', vendor: 'US Foods', doc_date: '2026-12-08', venue_id: TEST_VENUE.id });
+    expect(filed.lines).toHaveLength(4);
+    expect(filed.total).toBeGreaterThan(0);
+  });
+
+  test('an invoice being checked survives a reload, and clears once saved or thrown away', async ({ page }) => {
+    await setup(page);
+    await page.getByTestId('invoice-file').setInputFiles(PDF);
+    await expect(page.getByTestId('invoice-review')).toHaveText('US Foods · 12/08/2026 · 5 lines');
+    await line(page, 'Romaine hearts').getByTestId('invoice-line-use-match').click();
+
+    await page.reload();
+    await page.locator('[data-hydrated="true"]').waitFor({ state: 'attached' });
+    await page.getByRole('tab', { name: 'Ingredients' }).click();
+    await expect(page.getByTestId('invoice-resumed')).toContainText('Picked up where you left off');
+    await expect(page.getByTestId('invoice-review')).toHaveText('US Foods · 12/08/2026 · 5 lines');
+    // The choice made before the reload is still there.
+    await expect(line(page, 'Romaine hearts').getByTestId('invoice-line-match')).toContainText('Updates your Romaine');
+
+    await page.getByTestId('invoice-save').click();
+    await expect(page.getByTestId('invoice-summary')).toBeVisible();
+    await page.reload();
+    await page.locator('[data-hydrated="true"]').waitFor({ state: 'attached' });
+    await page.getByRole('tab', { name: 'Ingredients' }).click();
+    await expect(page.getByTestId('invoice-resumed')).toHaveCount(0);
+    await expect(page.getByTestId('invoice-open')).toBeVisible();
   });
 
   test('a photo is shrunk to a JPEG in the browser before upload', async ({ page }) => {
@@ -133,10 +163,39 @@ test.describe('Scan an invoice', () => {
     expect(uploads[0].body?.toString('latin1')).toContain('Content-Type: image/jpeg');
   });
 
-  test('a PDF over 4 MB is stopped before upload', async ({ page }) => {
+  test('a PDF over 4 MB goes straight to Storage (Vercel takes 4.5 MB per request), then is read as usual', async ({ page }) => {
     const { uploads } = await setup(page);
-    await page.getByTestId('invoice-file').setInputFiles({ ...PDF, buffer: Buffer.alloc(4 * 1024 * 1024 + 1) });
-    await expect(page.getByTestId('invoice-error')).toHaveText('That PDF is over 4 MB. Try a smaller one, or a photo of each page.');
+    const stored: { path: string; bytes: number }[] = [];
+    await page.route(`${API}/storage/v1/object/uploads/**`, (route) => {
+      const req = route.request();
+      stored.push({ path: decodeURIComponent(new URL(req.url()).pathname.replace('/storage/v1/object/uploads/', '')), bytes: req.postDataBuffer()?.length ?? 0 });
+      return route.fulfill({ json: { Key: 'uploads/x', Id: 'x' } });
+    });
+    await page.getByTestId('invoice-file').setInputFiles({ ...PDF, buffer: Buffer.alloc(6 * 1024 * 1024, 1) });
+    await expect(page.getByTestId('invoice-review')).toBeVisible();
+    expect(stored).toHaveLength(1);
+    expect(stored[0].path).toMatch(new RegExp(`^${TEST_USER_ID}/[0-9a-f-]{36}\\.pdf$`));
+    expect(stored[0].bytes).toBeGreaterThan(6 * 1024 * 1024 - 1);
+    // The read request carries only where the file is, not the file.
+    const body = uploads[0].body?.toString('latin1') ?? '';
+    expect(body).toContain('name="upload"');
+    expect(body).toContain(stored[0].path);
+    expect(body).not.toContain('name="file"');
+    expect(uploads[0].body!.length).toBeLessThan(10_000);
+  });
+
+  test('a PDF over 20 MB is stopped before upload', async ({ page }) => {
+    const { uploads } = await setup(page);
+    await page.getByTestId('invoice-file').setInputFiles({ ...PDF, buffer: Buffer.alloc(20 * 1024 * 1024 + 1) });
+    await expect(page.getByTestId('invoice-error')).toHaveText('That file is over 20 MB. Try fewer pages, or a photo of each page.');
+    expect(uploads).toHaveLength(0);
+  });
+
+  test("if the big file can't be uploaded, it says so and nothing is read", async ({ page }) => {
+    const { uploads } = await setup(page);
+    await page.route(`${API}/storage/v1/object/uploads/**`, (route) => route.abort('internetdisconnected'));
+    await page.getByTestId('invoice-file').setInputFiles({ ...PDF, buffer: Buffer.alloc(5 * 1024 * 1024, 1) });
+    await expect(page.getByTestId('invoice-error')).toHaveText("Couldn't upload that file. Check your connection and try again.");
     expect(uploads).toHaveLength(0);
   });
 

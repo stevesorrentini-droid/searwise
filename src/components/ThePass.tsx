@@ -9,12 +9,14 @@ import { listIngredientsByVenue } from '@/lib/ingredients';
 import { listCountsByVenue } from '@/lib/inventory-db';
 import { barsByVenue, barSummary, kitchenCard, whenText, type BarData, type KitchenCard, type KitchenData } from '@/lib/pass';
 import { getSupabase } from '@/lib/supabase';
+import { ROLE_LABELS } from '@/lib/team';
 import { MAX_VENUE_NAME, type Venue } from '@/lib/venues';
 import { useAuth } from './AuthProvider';
 import { ErrorText, inputClass } from './ui';
 import { useVenue } from './VenueProvider';
+import VenueTeam from './VenueTeam';
 
-/** Every venue's ingredients, dishes and counts, in three requests (your rows only). */
+/** Every venue's ingredients, dishes and counts, in three requests (every venue you're in). */
 async function loadKitchens(): Promise<Map<string, KitchenData>> {
   const db = getSupabase();
   if (!db) throw new Error('Accounts are not available right now.');
@@ -128,7 +130,10 @@ export default function ThePass({ onOpen }: { onOpen: (id: string) => void }) {
           </button>
         </p>
       )}
-      <p className="text-xs text-muted">Rename or remove venues on {SISTER.name}&apos;s Pass: removing one also removes its bar.</p>
+      <p className="text-xs text-muted">
+        Invite your team from a venue&apos;s Team button: they join its kitchen here and its bar in {SISTER.name}. Rename or remove venues on{' '}
+        {SISTER.name}&apos;s Pass: removing one also removes its bar.
+      </p>
     </section>
   );
 }
@@ -151,14 +156,40 @@ function VenueCard({
   onOpen: () => void;
   onBar: () => void;
 }) {
+  const { forget } = useVenue();
+  const [team, setTeam] = useState(false);
   return (
     <div
       className={'relative flex h-full flex-col gap-4 rounded-xl border bg-panel p-5 transition-colors hover:border-copper ' + (current ? 'border-copper/70' : 'border-line')}
       data-testid="venue-card"
     >
-      <h3 className="truncate font-serif text-2xl text-cream" data-testid="venue-card-name">
-        {venue.name}
-      </h3>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="truncate font-serif text-2xl text-cream" data-testid="venue-card-name">
+            {venue.name}
+          </h3>
+          {venue.role !== 'owner' && (
+            <p className="mt-1 text-[11px] uppercase tracking-[0.18em] text-copper" data-testid="venue-card-role">
+              Shared with you · {ROLE_LABELS[venue.role]}
+            </p>
+          )}
+        </div>
+        {/* Above the card's own "open" layer, so it opens the team, not the kitchen. */}
+        <button
+          type="button"
+          onClick={() => setTeam((t) => !t)}
+          className="relative z-10 -m-1 p-1 text-xs text-muted hover:text-cream"
+          aria-expanded={team}
+          data-testid="venue-card-team"
+        >
+          {team ? 'Close team' : 'Team'}
+        </button>
+      </div>
+      {team && (
+        <div className="relative z-10 rounded-lg border border-line bg-ink/40 p-3">
+          <VenueTeam venue={venue} onLeft={() => forget(venue.id)} />
+        </div>
+      )}
       <KitchenGlanceView card={kitchen} />
       {bar && (
         <div className="flex items-center justify-between gap-3 border-t border-line pt-3" data-testid="venue-card-bar">

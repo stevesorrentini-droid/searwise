@@ -1,6 +1,6 @@
 import { bundleSwitchParams, priceIdFor, venueBilling, type SubRow } from '@/lib/billing';
 import { errorResponse, getAdminDb, userFromRequest } from '@/lib/server/auth';
-import { ownVenue } from '@/lib/server/pro';
+import { venueAccess } from '@/lib/server/pro';
 import { getStripe, NOT_SET_UP } from '@/lib/server/stripe';
 
 /**
@@ -16,8 +16,11 @@ export async function POST(req: Request) {
   const user = await userFromRequest(req, db);
   if (!user) return errorResponse(401, 'Sign in first, then try again.');
   const body = (await req.json().catch(() => null)) as { venueId?: unknown } | null;
-  const venueId = await ownVenue(db, user.id, body?.venueId);
-  if (!venueId) return errorResponse(400, 'Pick a venue first, then try again.');
+  const access = await venueAccess(db, user.id, body?.venueId);
+  if (!access) return errorResponse(400, 'Pick a venue first, then try again.');
+  // The owner pays for a venue; the people they invited use its plan.
+  if (access.role !== 'owner') return errorResponse(403, "Only this venue's owner can upgrade it. Ask them to.");
+  const venueId = access.id;
 
   const { data, error } = await db.from('subscriptions').select('*').eq('user_id', user.id).eq('venue_id', venueId);
   if (error) return errorResponse(502, "Couldn't check your plan. Try again in a minute.");

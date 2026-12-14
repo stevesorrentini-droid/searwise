@@ -748,8 +748,8 @@ export function importNote(source: string): string {
 
 /** Biggest file read in the browser: 10 MB of spreadsheet is far more than any inventory. */
 export const MAX_SHEET_BYTES = 10 * 1024 * 1024;
-/** Biggest CSV text sent to the AI (about 2,000 rows). */
-export const MAX_AI_TEXT = 200_000;
+/** Biggest CSV text sent to the AI (long ones are read in parts, side by side: lib/read-parts.ts). */
+export const MAX_AI_TEXT = 1_000_000;
 
 /** A Google Sheets link to its file id and tab, or null when it isn't one. */
 export function parseSheetsLink(link: string): { id: string; gid: string | null } | null {

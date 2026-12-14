@@ -1,7 +1,7 @@
 import { ALL_UNITS, type Unit } from '@/lib/costing';
 import { errorResponse, getAdminDb, userDb, userFromRequest } from '@/lib/server/auth';
 import { getAnthropic, readVoiceCountWithAI } from '@/lib/server/invoice-ai';
-import { hasSearwisePro, ownVenue, PRO_ONLY } from '@/lib/server/pro';
+import { hasSearwisePro, PRO_ONLY, teamVenue } from '@/lib/server/pro';
 import { cleanVoiceRead, DAILY_VOICE_LIMIT, itemsForPrompt, MAX_TRANSCRIPT, VOICE_LOG_PREFIX, type VoiceItem } from '@/lib/voice-count';
 
 export const maxDuration = 120;
@@ -24,7 +24,7 @@ export async function POST(req: Request) {
   } catch {
     body = {};
   }
-  const venueId = await ownVenue(db, user.id, body.venue);
+  const venueId = await teamVenue(db, user.id, body.venue);
   if (!venueId) return errorResponse(400, "Couldn't tell which venue this count is for. Reload the page and pick your venue.");
   if (!(await hasSearwisePro(db, user.id, venueId))) return errorResponse(402, PRO_ONLY.inventory);
 

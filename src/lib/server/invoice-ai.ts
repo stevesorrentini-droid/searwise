@@ -154,3 +154,62 @@ export async function readVoiceCountWithAI(ai: Anthropic, transcript: string, it
   });
   return invoiceFromResponse(message as unknown as Parameters<typeof invoiceFromResponse>[0]);
 }
+
+const SALES_SYSTEM = `You read a restaurant's POS sales report (a product mix or item sales report from Toast, Square, Clover, Lightspeed or similar) and list how many of each menu item sold. Then match each one to the kitchen's own dishes.
+
+Rules:
+- One entry per item sold. sold is the COUNT of items sold (the quantity or "qty sold" column), never a dollar amount. If only dollars are shown, skip the item.
+- Skip drinks (cocktails, beer, wine, liquor, soft drinks, coffee), merchandise, gift cards, category and group subtotals, grand totals, discounts, comps, taxes, tips, service charges, voids and refunds.
+- Modifiers and add-ons (extra sauce, "add chicken") are their own item only when the report counts them separately and they match one of the dishes.
+- name: the item exactly as printed on the report.
+- match: the id of the kitchen's dish this item clearly is, from the list below. Abbreviations and short names count ("Ssalmon" or "Seared Slmn" is the Seared salmon; "Burger" is the house burger when there's only one). Use an empty string when it's not on the list or you're not sure. Never invent an id.
+- note: a few plain words when something is unclear (e.g. "two dishes could match", "quantity hard to read"). Empty otherwise.
+- from and to: the dates the report covers, as YYYY-MM-DD, when they're printed on it (a header like "11/15/2026 - 11/30/2026", "Date range" or "Business dates"). A one-day report has the same from and to. Empty strings when no dates are shown; never guess them from anything else.`;
+
+const SALES_SCHEMA = {
+  type: 'object',
+  properties: {
+    from: { type: 'string' },
+    to: { type: 'string' },
+    lines: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          sold: { type: 'number' },
+          match: { type: 'string' },
+          note: { type: 'string' },
+        },
+        required: ['name', 'sold', 'match', 'note'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['from', 'to', 'lines'],
+  additionalProperties: false,
+} as const;
+
+export type SalesInput = { kind: 'text'; text: string } | { kind: 'file'; base64: string; mediaType: InvoiceMediaType };
+
+/** Reads one sales report, or one part of a long one, and matches its items to the kitchen's dishes. */
+export async function readSalesWithAI(ai: Anthropic, input: SalesInput, dishList: string, maxTokens = 12000): Promise<unknown> {
+  const listText = `The kitchen's dishes (id | name | menu price):\n${dishList || '(none yet)'}`;
+  const content =
+    input.kind === 'text'
+      ? [{ type: 'text' as const, text: `${listText}\n\nThe sales report as spreadsheet text (CSV, one row per line):\n\n${input.text}` }]
+      : [
+          input.mediaType === 'application/pdf'
+            ? ({ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: input.base64 } } as const)
+            : ({ type: 'image', source: { type: 'base64', media_type: input.mediaType, data: input.base64 } } as const),
+          { type: 'text' as const, text: `${listText}\n\nRead this sales report.` },
+        ];
+  const message = await ai.messages.create({
+    model: process.env.INVOICE_AI_MODEL || DEFAULT_INVOICE_MODEL,
+    max_tokens: maxTokens,
+    system: SALES_SYSTEM,
+    output_config: { format: { type: 'json_schema', schema: SALES_SCHEMA } },
+    messages: [{ role: 'user', content }],
+  });
+  return invoiceFromResponse(message as unknown as Parameters<typeof invoiceFromResponse>[0]);
+}

@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { getSupabase } from '@/lib/supabase';
-import { addVenue, chooseVenue, listVenues, markVenuePicked, openVenueId, setOpenVenueId, subscribeOpenVenue, type Venue } from '@/lib/venues';
+import { addVenue, canEditVenue, chooseVenue, listVenues, markVenuePicked, openVenueId, setOpenVenueId, subscribeOpenVenue, type Venue } from '@/lib/venues';
 import { useAuth } from './AuthProvider';
 
 export interface VenueState {
@@ -14,6 +14,10 @@ export interface VenueState {
   error: string | null;
   open: (id: string) => void;
   add: (name: string) => Promise<Venue>;
+  /** Takes a venue you've just left off the list (and closes it if it was open). */
+  forget: (id: string) => void;
+  /** Loads the list again (after joining a venue). */
+  reload: () => void;
 }
 
 const VenueContext = createContext<VenueState>({
@@ -23,10 +27,21 @@ const VenueContext = createContext<VenueState>({
   error: null,
   open: () => {},
   add: () => Promise.reject(new Error('Sign in first.')),
+  forget: () => {},
+  reload: () => {},
 });
 
 export function useVenue(): VenueState {
   return useContext(VenueContext);
+}
+
+/**
+ * Can you change ingredients, dishes and prices in the open venue? Yes for owners and Managers (and
+ * signed out). Staff see everything and count, but change nothing else: the database refuses it
+ * anyway, so their screens hide what wouldn't save.
+ */
+export function useCanEdit(): boolean {
+  return canEditVenue(useContext(VenueContext).venue);
 }
 
 /** The signed-in account's venues (shared with Shakewise), and which one is open in this browser. */
@@ -35,6 +50,7 @@ export function VenueProvider({ children }: { children: ReactNode }) {
   const userId = session?.user.id ?? null;
   const [loaded, setLoaded] = useState<{ userId: string; venues: Venue[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [reloads, setReloads] = useState(0);
   const remembered = useSyncExternalStore(subscribeOpenVenue, openVenueId, () => null);
 
   useEffect(() => {
@@ -43,9 +59,9 @@ export function VenueProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     (async () => {
       try {
-        let venues = await listVenues(db);
-        // Shakewise makes a venue for every new account; this covers one made before that.
-        if (venues.length === 0) venues = [await addVenue(db, 'My venue')];
+        let venues = await listVenues(db, userId);
+        // Shakewise makes a venue of its own for every new account; this covers one made before that.
+        if (!venues.some((v) => v.role === 'owner')) venues = [await addVenue(db, 'My venue'), ...venues];
         if (!cancelled) {
           setLoaded({ userId, venues });
           setError(null);
@@ -57,7 +73,7 @@ export function VenueProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [userId]);
+  }, [userId, reloads]);
 
   const venues = useMemo(() => (loaded && loaded.userId === userId ? loaded.venues : []), [loaded, userId]);
   const venueId = chooseVenue(venues, remembered);
@@ -72,11 +88,21 @@ export function VenueProvider({ children }: { children: ReactNode }) {
     const db = getSupabase();
     if (!db) throw new Error('Accounts are not available right now.');
     const venue = await addVenue(db, name);
-    setLoaded((prev) => (prev ? { ...prev, venues: [...prev.venues, venue] } : prev));
+    // Your own venues stay ahead of the ones you joined.
+    setLoaded((prev) =>
+      prev ? { ...prev, venues: [...prev.venues.filter((v) => v.role === 'owner'), venue, ...prev.venues.filter((v) => v.role !== 'owner')] } : prev,
+    );
     setOpenVenueId(venue.id);
     markVenuePicked(true);
     return venue;
   }, []);
+
+  const forget = useCallback((id: string) => {
+    if (openVenueId() === id) setOpenVenueId(null);
+    setLoaded((prev) => (prev ? { ...prev, venues: prev.venues.filter((v) => v.id !== id) } : prev));
+  }, []);
+
+  const reload = useCallback(() => setReloads((n) => n + 1), []);
 
   const value = useMemo<VenueState>(
     () => ({
@@ -86,8 +112,10 @@ export function VenueProvider({ children }: { children: ReactNode }) {
       error,
       open,
       add,
+      forget,
+      reload,
     }),
-    [userId, error, venues, venueId, open, add],
+    [userId, error, venues, venueId, open, add, forget, reload],
   );
   return <VenueContext.Provider value={value}>{children}</VenueContext.Provider>;
 }

@@ -39,7 +39,7 @@ function pickValue(line: DishLine): string {
 }
 
 export default function PlateCalculator() {
-  const { ingredients, dishes, costContext, saveDish, deleteDish, mode } = useKitchen();
+  const { ingredients, dishes, costContext, saveDish, deleteDish, mode, canEdit } = useKitchen();
   const { enabled, openSignIn } = useAuth();
   const [dish, setDish] = useState<Dish>(EXAMPLE);
   const [savedAs, setSavedAs] = useState<string | null>(null);
@@ -208,15 +208,18 @@ export default function PlateCalculator() {
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void save()}
-            disabled={saveState === 'saving'}
-            className="min-h-11 rounded-md bg-copper px-4 text-sm font-medium text-ink disabled:opacity-60"
-            data-testid="save-dish"
-          >
-            {saveState === 'saving' ? 'Saving…' : isSaved ? 'Save changes' : sub ? 'Save sub-recipe' : 'Save dish'}
-          </button>
+          {/* Staff cost plates to try them out; saving dishes is for the owner and Managers. */}
+          {canEdit && (
+            <button
+              type="button"
+              onClick={() => void save()}
+              disabled={saveState === 'saving'}
+              className="min-h-11 rounded-md bg-copper px-4 text-sm font-medium text-ink disabled:opacity-60"
+              data-testid="save-dish"
+            >
+              {saveState === 'saving' ? 'Saving…' : isSaved ? 'Save changes' : sub ? 'Save sub-recipe' : 'Save dish'}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => startBlank('dish')}
@@ -233,7 +236,7 @@ export default function PlateCalculator() {
           >
             New sub-recipe
           </button>
-          {isSaved && (
+          {isSaved && canEdit && (
             <button type="button" onClick={() => void removeDish()} className="min-h-11 px-2 text-sm text-muted underline" data-testid="delete-dish">
               Delete {noun}
             </button>

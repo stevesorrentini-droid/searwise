@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { track } from '@/lib/analytics';
 import { formatMoney, formatPct, UNIT_LABELS, type Unit } from '@/lib/costing';
 import { CATEGORIES, CATEGORY_LABELS, type Ingredient } from '@/lib/ingredients';
@@ -24,6 +24,9 @@ import { parseAmount } from '@/lib/parse';
 import { applyUpdates, priceRiseReport, type PriceAlertReport } from '@/lib/price-alerts';
 import { SAMPLE_BEFORE, SAMPLE_DISHES, sampleRead } from '@/lib/sample-invoice';
 import { getSupabase } from '@/lib/supabase';
+import { MAX_UPLOAD_BYTES, TOO_BIG_UPLOAD } from '@/lib/uploads';
+import { uploadBigFile } from '@/lib/upload-client';
+import { fileUpload, invoiceUpload } from '@/lib/upload-history';
 import { useAuth } from './AuthProvider';
 import { useKitchen } from './KitchenProvider';
 import { useVenue } from './VenueProvider';
@@ -31,10 +34,33 @@ import { ErrorText, UnitSelect, inputClass } from './ui';
 import { UpgradeOptions } from './Upgrade';
 import { usePlan } from './PlanProvider';
 
+/** A scan being checked, kept on this device so a reload, a closed tab or a switch of tabs loses nothing. */
+type KeptReview = { vendor: string; invoiceDate: string; lines: InvoiceLine[] };
+const reviewKey = (venueId: string | null) => `searwise:invoice-review:${venueId ?? 'none'}`;
+
+function loadReview(venueId: string | null): KeptReview | null {
+  try {
+    const raw = typeof window === 'undefined' ? null : window.localStorage.getItem(reviewKey(venueId));
+    const kept = raw ? (JSON.parse(raw) as KeptReview) : null;
+    return kept && Array.isArray(kept.lines) && kept.lines.length > 0 ? kept : null;
+  } catch {
+    return null;
+  }
+}
+
+function keepReview(venueId: string | null, kept: KeptReview | null) {
+  try {
+    if (kept) window.localStorage.setItem(reviewKey(venueId), JSON.stringify(kept));
+    else window.localStorage.removeItem(reviewKey(venueId));
+  } catch {
+    // Storage blocked: the review still works while the page stays open.
+  }
+}
+
 type Step =
   | { kind: 'closed' }
   | { kind: 'pick'; error?: string }
-  | { kind: 'reading' }
+  | { kind: 'reading'; uploading?: boolean }
   | { kind: 'review'; vendor: string; invoiceDate: string; sample: boolean; error?: string }
   | {
       kind: 'done';
@@ -55,10 +81,13 @@ const CATEGORY_OPTIONS: { value: LineCategory; label: string }[] = [
 
 const signed = (n: number) => `${n >= 0 ? '+' : '−'}${Math.round(Math.abs(n) * 100)}%`;
 
-/** Photos are shrunk in the browser (max 2400 px, JPEG) so they upload fast and fit the 4 MB limit. */
+/**
+ * Photos are shrunk in the browser (max 2400 px, JPEG) so they upload fast. PDFs go as they are, up
+ * to 20 MB: over 4 MB they go through Storage first (attachFile).
+ */
 export async function prepareFile(file: File): Promise<{ blob: Blob; name: string } | { error: string }> {
   if (file.type === 'application/pdf') {
-    return file.size > MAX_INVOICE_BYTES ? { error: 'That PDF is over 4 MB. Try a smaller one, or a photo of each page.' } : { blob: file, name: file.name };
+    return file.size > MAX_UPLOAD_BYTES ? { error: TOO_BIG_UPLOAD } : { blob: file, name: file.name };
   }
   if (!file.type.startsWith('image/')) return { error: 'Use a photo (JPG or PNG) or a PDF.' };
   try {
@@ -70,11 +99,26 @@ export async function prepareFile(file: File): Promise<{ blob: Blob; name: strin
     canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
     if (!blob) throw new Error('no blob');
-    if (blob.size > MAX_INVOICE_BYTES) return { error: 'That photo is too large. Try again a little further away.' };
+    if (blob.size > MAX_UPLOAD_BYTES) return { error: 'That photo is too large. Try again a little further away.' };
     return { blob, name: 'invoice.jpg' };
   } catch {
     return { error: "That photo format can't be opened here. Try a JPG or PNG, or the PDF." };
   }
+}
+
+/**
+ * Puts a prepared file on a request: with it, up to 4 MB; bigger (up to 20 MB) it goes straight to
+ * the person's own Storage folder first (Vercel takes about 4.5 MB per request), and the request
+ * carries where. Throws a message fit to show.
+ */
+export async function attachFile(form: FormData, prepared: { blob: Blob; name: string }, userId: string | null | undefined, onUploading?: () => void): Promise<void> {
+  if (prepared.blob.size <= MAX_INVOICE_BYTES) {
+    form.append('file', prepared.blob, prepared.name);
+    return;
+  }
+  if (!userId) throw new Error('Sign in first, then try again.');
+  onUploading?.();
+  form.append('upload', await uploadBigFile(prepared.blob, userId));
 }
 
 /** A number field that keeps what you type ("3.") while passing the parsed value up. */
@@ -150,6 +194,27 @@ export default function InvoiceScanner() {
   const { plan } = usePlan();
   const [step, setStep] = useState<Step>({ kind: 'closed' });
   const [lines, setLines] = useState<InvoiceLine[]>([]);
+  const [resumed, setResumed] = useState(false);
+
+  // A scan that was being checked when the page last closed opens right where it was.
+  useEffect(() => {
+    if (!session || !venueId) return;
+    const kept = loadReview(venueId);
+    if (!kept) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- restored once, from this device
+    setLines(kept.lines);
+    setStep({ kind: 'review', vendor: kept.vendor, invoiceDate: kept.invoiceDate, sample: false });
+    setResumed(true);
+    // Once per venue, when signed in.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [Boolean(session), venueId]);
+
+  // Every change while checking is kept on this device (never for the sample).
+  useEffect(() => {
+    if (!venueId) return;
+    if (step.kind === 'review' && !step.sample) keepReview(venueId, { vendor: step.vendor, invoiceDate: step.invoiceDate, lines });
+    else if (step.kind === 'done' || step.kind === 'closed' || step.kind === 'pick') keepReview(venueId, null);
+  }, [step, lines, venueId]);
   const [lineErrors, setLineErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -167,6 +232,7 @@ export default function InvoiceScanner() {
   };
 
   function showRead(read: InvoiceRead, isSample: boolean) {
+    setResumed(false);
     setLines(read.lines);
     setLineErrors({});
     setStep({ kind: 'review', vendor: read.vendor, invoiceDate: read.invoiceDate, sample: isSample });
@@ -183,7 +249,11 @@ export default function InvoiceScanner() {
     if ('error' in prepared) return setStep({ kind: 'pick', error: prepared.error });
     setStep({ kind: 'reading' });
     const form = new FormData();
-    form.append('file', prepared.blob, prepared.name);
+    try {
+      await attachFile(form, prepared, session?.user.id, () => setStep({ kind: 'reading', uploading: true }));
+    } catch (e) {
+      return setStep({ kind: 'pick', error: e instanceof Error ? e.message : "Couldn't upload that file. Try again." });
+    }
     if (venueId) form.append('venue', venueId);
     let res: Response;
     try {
@@ -263,6 +333,11 @@ export default function InvoiceScanner() {
         deliveryError = "The prices are saved, but what came in couldn't be logged for your next count. Enter it as Received when you count.";
       }
     }
+    // Filed under Invoices & sales: the vendor, the date on it, its lines and what it cost.
+    const savedLines = ticked.filter((l) => !failed[l.id]);
+    if (!step.sample && db && venueId && savedLines.length) {
+      void fileUpload(db, venueId, invoiceUpload({ vendor: step.vendor, invoiceDate: step.invoiceDate }, savedLines.map((l) => ({ name: l.name, quantity: l.quantity, cost: l.price }))));
+    }
     if (summary.failed) {
       // Keep the lines that didn't save on screen, with why, so they can be fixed and saved again.
       setLines((ls) => ls.filter((l) => failed[l.id]));
@@ -327,7 +402,7 @@ export default function InvoiceScanner() {
           </div>
         ) : (
           <div className="flex flex-col gap-3">
-            <p className="text-sm text-muted">A clear, flat photo works, or the PDF your vendor emails. Up to 4 MB.</p>
+            <p className="text-sm text-muted">A clear, flat photo works, or the PDF your vendor emails. Up to 20 MB.</p>
             <input
               ref={fileInput}
               type="file"
@@ -346,12 +421,17 @@ export default function InvoiceScanner() {
 
       {step.kind === 'reading' && (
         <p className="text-sm text-cream" role="status" data-testid="invoice-reading">
-          Reading your invoice… This usually takes 10 to 30 seconds.
+          {step.uploading ? 'Uploading your file… then reading it, which usually takes 10 to 30 seconds.' : 'Reading your invoice… This usually takes 10 to 30 seconds.'}
         </p>
       )}
 
       {step.kind === 'review' && (
         <div className="flex flex-col gap-4">
+          {resumed && !step.sample && (
+            <p className="rounded-lg border border-line px-3 py-2 text-sm text-cream" data-testid="invoice-resumed">
+              Picked up where you left off. Nothing goes on your price list until you tap Save.
+            </p>
+          )}
           {step.sample && (
             <p className="rounded-lg border border-copper/40 bg-copper/10 px-4 py-3 text-sm text-cream" data-testid="invoice-sample-banner">
               This is what a scan gives you, from a sample invoice for a demo kitchen. Change anything you like: nothing is saved.

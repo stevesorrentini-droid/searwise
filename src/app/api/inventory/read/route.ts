@@ -1,15 +1,19 @@
 import { MAX_AI_TEXT } from '@/lib/inventory-import';
 import { MAX_INVOICE_BYTES } from '@/lib/invoice';
+import { takeUpload } from '@/lib/server/uploads';
+import { inBatches, splitIntoParts } from '@/lib/read-parts';
 import { errorResponse, getAdminDb, userFromRequest } from '@/lib/server/auth';
 import { getAnthropic } from '@/lib/server/invoice-ai';
 import { readInventoryWithAI, type InventorySource } from '@/lib/server/inventory-ai';
-import { hasSearwisePro, ownVenue, PRO_ONLY } from '@/lib/server/pro';
+import { hasSearwisePro, PRO_ONLY, teamVenue } from '@/lib/server/pro';
 
 // A few hundred rows can take a couple of minutes to read.
 export const maxDuration = 300;
 
 /** AI reads per account per day, shared with invoice scans (the same log table). */
 const DAILY_READ_LIMIT = 30;
+/** Parts of a long sheet read at once. */
+const PARALLEL_PARTS = 6;
 const FILE_TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'] as const;
 
 /**
@@ -30,9 +34,11 @@ export async function POST(req: Request) {
   } catch {
     return errorResponse(400, 'Choose a file to read.');
   }
-  if (!(await hasSearwisePro(db, user.id, await ownVenue(db, user.id, form.get('venue'))))) return errorResponse(402, PRO_ONLY.inventory);
+  if (!(await hasSearwisePro(db, user.id, await teamVenue(db, user.id, form.get('venue'))))) return errorResponse(402, PRO_ONLY.inventory);
   const file = form.get('file');
   const text = form.get('text');
+  // A PDF or photo over 4 MB was put in Storage by the browser first (lib/uploads.ts).
+  const upload = form.get('upload');
   let source: InventorySource;
   let mediaType: string;
   let bytes: number;
@@ -48,6 +54,12 @@ export async function POST(req: Request) {
     source = { kind: 'file', base64: Buffer.from(await file.arrayBuffer()).toString('base64'), mediaType: file.type as (typeof FILE_TYPES)[number] };
     mediaType = `inventory:${file.type}`;
     bytes = file.size;
+  } else if (typeof upload === 'string' && upload) {
+    const taken = await takeUpload(req, user.id, upload);
+    if ('error' in taken) return errorResponse(taken.status, taken.error);
+    source = { kind: 'file', base64: taken.base64, mediaType: taken.mediaType };
+    mediaType = `inventory:${taken.mediaType}`;
+    bytes = taken.bytes;
   } else {
     return errorResponse(400, 'Choose a file to read.');
   }
@@ -69,7 +81,22 @@ export async function POST(req: Request) {
   }
 
   try {
-    const raw = await readInventoryWithAI(ai, source);
+    let raw: unknown;
+    if (source.kind === 'text') {
+      // A long sheet is read in parts side by side (each part keeps its headings), then put back together.
+      const textSource = source;
+      const { parts } = splitIntoParts(textSource.text);
+      if (parts.length <= 1) raw = await readInventoryWithAI(ai, textSource);
+      else {
+        const results = await inBatches(
+          parts.map((text) => () => readInventoryWithAI(ai, { ...textSource, text }).catch((err: unknown) => ({ failed: err }))),
+          PARALLEL_PARTS,
+        );
+        const read = results.filter((r) => !(r && typeof r === 'object' && 'failed' in r)) as { inventory_date?: unknown; rows?: unknown[] }[];
+        if (read.length === 0) throw (results[0] as { failed: unknown }).failed;
+        raw = { inventory_date: read.find((r) => r.inventory_date)?.inventory_date ?? '', rows: read.flatMap((r) => (Array.isArray(r.rows) ? r.rows : [])) };
+      }
+    } else raw = await readInventoryWithAI(ai, source);
     const rows = raw && typeof raw === 'object' && Array.isArray((raw as { rows?: unknown }).rows) ? (raw as { rows: unknown[] }).rows : [];
     await db.from('food_invoice_scans').insert({ user_id: user.id, media_type: mediaType, bytes, line_count: rows.length });
     return Response.json(raw);
