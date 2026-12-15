@@ -32,6 +32,7 @@ type Events = {
   uploads_view_changed: { grain: string; show: string };
   uploads_exported: { format: string };
   upload_deleted: { kind: string };
+  invoice_date_fixed: { cleared: boolean; earlier: boolean };
   team_invite_created: { role: 'manager' | 'staff' };
   team_invite_opened: { signed_in: boolean };
   team_joined: { role: string };

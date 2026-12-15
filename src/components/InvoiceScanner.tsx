@@ -26,7 +26,7 @@ import { SAMPLE_BEFORE, SAMPLE_DISHES, sampleRead } from '@/lib/sample-invoice';
 import { getSupabase } from '@/lib/supabase';
 import { MAX_UPLOAD_BYTES, TOO_BIG_UPLOAD } from '@/lib/uploads';
 import { uploadBigFile } from '@/lib/upload-client';
-import { fileUpload, invoiceUpload } from '@/lib/upload-history';
+import { dayLabel, dayOf, fileUpload, invoiceDay, invoiceUpload } from '@/lib/upload-history';
 import { useAuth } from './AuthProvider';
 import { useKitchen } from './KitchenProvider';
 import { useVenue } from './VenueProvider';
@@ -438,8 +438,35 @@ export default function InvoiceScanner() {
             </p>
           )}
           <p className="text-sm text-muted" data-testid="invoice-review">
-            {[step.vendor || 'Invoice', step.invoiceDate, `${lines.length} line${lines.length === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}
+            {[step.vendor || 'Invoice', step.sample ? step.invoiceDate : '', `${lines.length} line${lines.length === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}
           </p>
+          {/* The date printed on it (as read, or fixed here) files it on Invoices & sales; when it was uploaded is kept too. */}
+          {!step.sample && (
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm" data-testid="invoice-dates">
+              <label className="flex items-center gap-2 text-muted">
+                Invoice date
+                <input
+                  type="date"
+                  value={invoiceDay(step.invoiceDate)}
+                  max={dayOf()}
+                  onChange={(e) => setStep({ ...step, invoiceDate: e.target.value })}
+                  className="rounded-md border border-line bg-raised px-2 py-1 text-cream"
+                  data-testid="invoice-date"
+                />
+              </label>
+              <span className="text-muted">
+                Uploaded{' '}
+                <span className="text-cream" data-testid="invoice-uploaded-date">
+                  {dayLabel(dayOf())}
+                </span>
+              </span>
+              {!invoiceDay(step.invoiceDate) && (
+                <span className="w-full text-xs text-bad" data-testid="invoice-no-date">
+                  No date was read on this invoice. Add it, or it&apos;s filed under today on Invoices &amp; sales.
+                </span>
+              )}
+            </div>
+          )}
           <ul className="flex flex-col gap-3">
             {lines.map((l) => (
               <li key={l.id} className={'flex flex-col gap-2 rounded-lg border p-3 ' + (l.include ? 'border-line' : 'border-line/50 opacity-80')} data-testid="invoice-line">

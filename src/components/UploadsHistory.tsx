@@ -8,8 +8,12 @@ import {
   deleteUpload,
   groupUploads,
   HISTORY_GRAINS,
+  dayOf,
   listUploads,
+  setInvoiceDate,
+  invoiceDateLabel,
   uploadDates,
+  uploadedLabel,
   uploadName,
   UPLOADS_CHANGED_EVENT,
   type HistoryGrain,
@@ -44,6 +48,7 @@ function Download({ build }: { build: () => ReturnType<typeof uploadsReport> }) 
     </div>
   );
 }
+
 
 type Show = 'all' | UploadKind;
 const SHOWS: { key: Show; label: string }[] = [
@@ -227,9 +232,25 @@ export default function UploadsHistory({ userId, venueId, reload = 0 }: { userId
                             <span className="block truncate text-sm text-cream" data-testid="uploads-doc-name">
                               {uploadName(u)}
                             </span>
+                            <span className="block text-xs text-muted" data-testid="uploads-doc-dates">
+                              {u.kind === 'invoice' ? (
+                                <>
+                                  Invoice date <span className="text-cream" data-testid="uploads-doc-invoice-date">{invoiceDateLabel(u)}</span>
+                                </>
+                              ) : (
+                                <>
+                                  Covers <span className="text-cream">{uploadDates(u)}</span>
+                                </>
+                              )}
+                              {' · '}
+                              {u.source === 'upload' ? 'Uploaded' : 'Saved'}{' '}
+                              <span className="text-cream" data-testid="uploads-doc-uploaded">
+                                {uploadedLabel(u.createdAt)}
+                              </span>
+                            </span>
                             <span className="block truncate text-xs text-muted">
-                              {uploadDates(u)}
-                              {u.fileName ? ` · ${u.fileName}` : ''} · {u.lines.length} line{u.lines.length === 1 ? '' : 's'}
+                              {u.fileName ? `${u.fileName} · ` : ''}
+                              {u.lines.length} line{u.lines.length === 1 ? '' : 's'}
                               {u.source !== 'upload' && ' · from before this tab'}
                             </span>
                           </span>
@@ -269,9 +290,14 @@ export default function UploadsHistory({ userId, venueId, reload = 0 }: { userId
                                 </tr>
                               </tfoot>
                             </table>
+                            {u.kind === 'invoice' && u.source === 'upload' && !u.invoiceDate && (
+                              <p className="text-xs text-muted" data-testid="uploads-no-date-note">
+                                No date was read on this invoice, so it&apos;s filed under the day it was uploaded.
+                              </p>
+                            )}
                             {u.source === 'deliveries' && (
                               <p className="text-xs text-muted" data-testid="uploads-earlier-note">
-                                Saved before this tab existed: read from what the invoice logged as received, priced at each bottle&apos;s cost now.
+                                Saved before this tab existed: read from what the invoice logged as received, priced at each bottle&apos;s cost now. The date printed on it wasn&apos;t kept then.
                               </p>
                             )}
                             {u.source === 'count' && (
@@ -281,6 +307,13 @@ export default function UploadsHistory({ userId, venueId, reload = 0 }: { userId
                             )}
                             {u.kind === 'sales' && u.lines.some((l) => l.price === null) && (
                               <p className="text-xs text-muted">Drinks with no menu price when the report was used count as $0.</p>
+                            )}
+                            {u.kind === 'invoice' && (canEdit || u.userId === userId) && (
+                              <InvoiceDateEditor
+                                key={`${u.id}:${u.invoiceDate ?? ''}`}
+                                upload={u}
+                                onSaved={(dates) => setUploads((prev) => (prev ?? []).map((x) => (x.id === u.id ? { ...x, ...dates } : x)))}
+                              />
                             )}
                             {(canEdit || u.userId === userId) && (
                               <button
@@ -308,6 +341,62 @@ export default function UploadsHistory({ userId, venueId, reload = 0 }: { userId
             </button>
           )}
         </>
+      )}
+    </div>
+  );
+}
+
+/** Change the date printed on a filed invoice; it moves to that date's week, month, quarter and year. */
+function InvoiceDateEditor({ upload, onSaved }: { upload: UploadRecord; onSaved: (dates: { docDate: string; invoiceDate: string | null }) => void }) {
+  const [day, setDay] = useState(upload.invoiceDate ?? '');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const changed = day !== (upload.invoiceDate ?? '');
+
+  async function save() {
+    const db = getSupabase();
+    if (!db || !changed) return;
+    setSaving(true);
+    setError(null);
+    try {
+      onSaved(await setInvoiceDate(db, upload.id, day || null));
+      track('invoice_date_fixed', { cleared: day === '', earlier: upload.source !== 'upload' });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not change the date.');
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-1" data-testid="uploads-date-editor">
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <label className="flex items-center gap-2 text-muted">
+          {upload.invoiceDate ? 'Change the invoice date' : 'Add the invoice date'}
+          <input
+            type="date"
+            value={day}
+            max={dayOf()}
+            onChange={(e) => setDay(e.target.value)}
+            className="rounded-md border border-line bg-ink px-2 py-1 text-cream"
+            data-testid="uploads-date-input"
+          />
+        </label>
+        {changed && (
+          <button
+            type="button"
+            className="rounded-md bg-copper px-3 py-1 text-sm text-ink disabled:opacity-60"
+            disabled={saving}
+            onClick={() => void save()}
+            data-testid="uploads-date-save"
+          >
+            {saving ? 'Saving…' : day ? 'Save date' : 'Clear date'}
+          </button>
+        )}
+      </div>
+      {error && (
+        <p className="text-xs text-bad" role="alert" data-testid="uploads-date-error">
+          {error}
+        </p>
       )}
     </div>
   );
