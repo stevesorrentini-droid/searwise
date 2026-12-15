@@ -80,6 +80,39 @@ export function salesByCategory(count: Pick<FoodCount, 'sales'>, dishes: Dish[],
   return out;
 }
 
+/** One count period (the count before → `current`) added into a bucket. */
+function addPeriod(b: Bucket, before: FoodCount, current: FoodCount, dishes: Dish[], ingredients: Ingredient[]) {
+  b.periods += 1;
+  b.closing = { at: current.countedAt, value: countValue(current.lines).total };
+  const used = zero();
+  const categoryOf = new Map(current.lines.map((l) => [l.ingredientId, l.category]));
+  for (const u of usageBetween(before, current)) {
+    const value = u.used * u.price;
+    used.all += value;
+    const c = categoryOf.get(u.ingredientId);
+    if (c && c in used) used[c] += value;
+  }
+  const sales = salesByCategory(current, dishes, ingredients);
+  for (const k of Object.keys(used) as CategoryPick[]) {
+    b.used[k] += used[k];
+    b.sales[k] += sales[k];
+    if (sales.all > 0) b.usedWithSales[k] += used[k];
+  }
+  if (sales.all <= 0) b.periodsWithoutSales += 1;
+}
+
+const emptyBucket = (key: string, label: string, opening: Bucket['opening']): Bucket => ({
+  key,
+  label,
+  used: zero(),
+  usedWithSales: zero(),
+  sales: zero(),
+  periods: 0,
+  periodsWithoutSales: 0,
+  opening,
+  closing: null,
+});
+
 /** Every month, quarter or year with a period ending in it, newest first. `counts` in any order. */
 export function costBuckets(counts: FoodCount[], dishes: Dish[], ingredients: Ingredient[], grain: Grain): Bucket[] {
   const byDate = [...counts].sort((a, b) => a.countedAt.localeCompare(b.countedAt));
@@ -90,28 +123,84 @@ export function costBuckets(counts: FoodCount[], dishes: Dish[], ingredients: In
     let b = buckets.get(key);
     if (!b) {
       const before = byDate[i - 1];
-      b = { key, label: bucketLabel(key), used: zero(), usedWithSales: zero(), sales: zero(), periods: 0, periodsWithoutSales: 0, opening: { at: before.countedAt, value: countValue(before.lines).total }, closing: null };
+      b = emptyBucket(key, bucketLabel(key), { at: before.countedAt, value: countValue(before.lines).total });
       buckets.set(key, b);
     }
-    b.periods += 1;
-    b.closing = { at: current.countedAt, value: countValue(current.lines).total };
-    const used = zero();
-    const categoryOf = new Map(current.lines.map((l) => [l.ingredientId, l.category]));
-    for (const u of usageBetween(byDate[i - 1], current)) {
-      const value = u.used * u.price;
-      used.all += value;
-      const c = categoryOf.get(u.ingredientId);
-      if (c && c in used) used[c] += value;
-    }
-    const sales = salesByCategory(current, dishes, ingredients);
-    for (const k of Object.keys(used) as CategoryPick[]) {
-      b.used[k] += used[k];
-      b.sales[k] += sales[k];
-      if (sales.all > 0) b.usedWithSales[k] += used[k];
-    }
-    if (sales.all <= 0) b.periodsWithoutSales += 1;
+    addPeriod(b, byDate[i - 1], current, dishes, ingredients);
   }
   return [...buckets.values()].sort((a, b) => b.key.localeCompare(a.key));
+}
+
+/** Any stretch of days, both ends included (yyyy-mm-dd). */
+export interface DayRange {
+  from: string;
+  to: string;
+}
+
+/** yyyy-mm-dd of a moment, in the time zone of whoever is looking. */
+export function dayOfIso(iso: string): string {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+export const inRange = (day: string, r: DayRange) => day >= r.from && day <= r.to;
+
+/** The days a month, quarter or year bucket covers: "2026-11" is Nov 1 – Nov 30. */
+export function bucketRange(key: string): DayRange {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const last = (y: number, m: number) => new Date(y, m, 0).getDate();
+  if (/^\d{4}$/.test(key)) return { from: `${key}-01-01`, to: `${key}-12-31` };
+  const q = key.match(/^(\d{4})-Q(\d)$/);
+  if (q) {
+    const y = +q[1];
+    const endMonth = +q[2] * 3;
+    return { from: `${y}-${pad(endMonth - 2)}-01`, to: `${y}-${pad(endMonth)}-${pad(last(y, endMonth))}` };
+  }
+  const [y, m] = key.split('-').map(Number);
+  return { from: `${key}-01`, to: `${key}-${pad(last(y, m))}` };
+}
+
+/** "Nov 1 – Dec 15, 2026" */
+export function rangeLabel(r: DayRange): string {
+  const fmt = (day: string, year: boolean) => {
+    const [y, m, d] = day.split('-').map(Number);
+    return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(year ? { year: 'numeric' } : {}) });
+  };
+  if (r.from === r.to) return fmt(r.to, true);
+  return `${fmt(r.from, r.from.slice(0, 4) !== r.to.slice(0, 4))} – ${fmt(r.to, true)}`;
+}
+
+/**
+ * Any dates picked, by the dates things happened (count dates; the sales on the counts that close
+ * each period), however late they were entered: every count period ending in the range, added up.
+ * With no count in it, stock stands as the last count before it left it.
+ */
+export function rangeBucket(counts: FoodCount[], dishes: Dish[], ingredients: Ingredient[], range: DayRange): Bucket & { counts: number } {
+  const byDate = [...counts].sort((a, b) => a.countedAt.localeCompare(b.countedAt));
+  const isIn = (c: FoodCount) => inRange(dayOfIso(c.countedAt), range);
+  const firstIndex = byDate.findIndex(isIn);
+  const before = byDate.filter((c) => dayOfIso(c.countedAt) < range.from);
+  const opener = firstIndex > 0 ? byDate[firstIndex - 1] : firstIndex === 0 ? byDate[0] : before[before.length - 1];
+  const b = emptyBucket('dates', rangeLabel(range), opener ? { at: opener.countedAt, value: countValue(opener.lines).total } : null);
+  for (let i = 1; i < byDate.length; i++) if (isIn(byDate[i])) addPeriod(b, byDate[i - 1], byDate[i], dishes, ingredients);
+  const inside = byDate.filter(isIn);
+  if (!b.closing) {
+    const last = inside[inside.length - 1] ?? before[before.length - 1];
+    b.closing = last ? { at: last.countedAt, value: countValue(last.lines).total } : null;
+  }
+  return { ...b, counts: inside.length };
+}
+
+/** Invoices dated in the range (the date printed on them, else the day they were uploaded): what was bought. */
+export function purchasesIn(uploads: { kind: string; docDate: string; total: number }[], range: DayRange): { total: number; invoices: number } {
+  const list = uploads.filter((u) => u.kind === 'invoice' && inRange(u.docDate, range));
+  return { total: Math.round(list.reduce((s, u) => s + u.total, 0) * 100) / 100, invoices: list.length };
+}
+
+/** Waste logged for days in the range, at its cost when logged. */
+export function wasteIn(entries: { loggedAt: string; amount: number; unitCost: number }[], range: DayRange): { total: number; entries: number } {
+  const list = entries.filter((w) => inRange(dayOfIso(w.loggedAt), range));
+  return { total: Math.round(list.reduce((s, w) => s + Math.round(w.amount * w.unitCost * 100) / 100, 0) * 100) / 100, entries: list.length };
 }
 
 /** Food cost for a bucket and category, or null with no sales (or nothing used) to go on. */

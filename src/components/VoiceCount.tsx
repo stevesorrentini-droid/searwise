@@ -5,6 +5,7 @@ import { track } from '@/lib/analytics';
 import { Dictation, isAppleWebKit, isIPhoneOrIPad, speechRecognition, type DictationProblem } from '@/lib/dictation';
 import { amountLabel, cleanVoiceRead, voiceTotals, type VoiceItem, type VoiceLine, type VoiceTotal } from '@/lib/voice-count';
 import { useAuth } from './AuthProvider';
+import SearLoader from './SearLoader';
 
 const noSubscription = () => () => {};
 
@@ -312,6 +313,7 @@ export default function VoiceCount({
         >
           {reading ? 'Matching to your ingredients…' : 'Fill in my count'}
         </button>
+        {reading && <SearLoader size="sm" label="Matching what you said to your ingredients…" testId="voice-reading" />}
         {step.kind === 'idle' && step.filled !== undefined && (
           <p className="text-sm text-good" role="status" data-testid="voice-filled">
             Filled in {step.filled} item{step.filled === 1 ? '' : 's'}. Check them below, then save.

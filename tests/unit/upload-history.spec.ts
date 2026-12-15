@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { readXlsx } from '../../src/lib/table-files';
-import { groupUploads, historyBucket, historyLabel, invoiceDay, invoiceUpload, salesUpload, uploadDates, uploadName, type UploadRecord } from '../../src/lib/upload-history';
+import { groupUploads, historyBucket, historyLabel, invoiceDateLabel, invoiceDay, invoiceUpload, salesUpload, uploadDates, uploadedLabel, uploadName, type UploadRecord } from '../../src/lib/upload-history';
 import { uploadsReport } from '../../src/lib/uploads-report';
 import { toExcel, toPdfBytes } from '../../src/lib/export-files';
 
@@ -37,14 +37,21 @@ test.describe('What is kept', () => {
       today,
     );
     expect(u.docDate).toBe('2026-11-28');
+    expect(u.invoiceDate).toBe('2026-11-28'); // the printed date, kept on its own
     expect(u.lines.map((l) => l.amount)).toEqual([333, 189, null]); // no quantity: no line total
     expect(u.total).toBe(522);
     expect(u.quantity).toBe(18);
     expect(u.fileName).toBe('invoice.pdf');
   });
 
-  test('an invoice with no readable date is filed under the day it was saved', () => {
-    expect(invoiceUpload({ vendor: '', invoiceDate: '' }, [], '', today).docDate).toBe('2026-12-14');
+  test('an invoice with no readable date is filed under the day it was saved, with no invoice date', () => {
+    const u = invoiceUpload({ vendor: '', invoiceDate: '' }, [], '', today);
+    expect(u.docDate).toBe('2026-12-14');
+    expect(u.invoiceDate).toBeNull();
+  });
+
+  test('a date fixed on the review (yyyy-mm-dd from the date field) is the invoice date', () => {
+    expect(invoiceUpload({ vendor: '', invoiceDate: '2026-11-03' }, [], '', today).invoiceDate).toBe('2026-11-03');
   });
 
   test('a sales report: plates sold × menu price, biggest first, filed under its last day', () => {
@@ -82,9 +89,10 @@ const rec = (o: Partial<UploadRecord>): UploadRecord => ({
   total: 100,
   quantity: 1,
   lines: [{ name: 'Bottle', quantity: 1, price: 100, amount: 100 }],
-  createdAt: '2026-12-01T00:00:00Z',
+  createdAt: '2026-12-01T17:00:00Z',
   userId: null,
   source: 'upload',
+  invoiceDate: null,
   ...o,
 });
 
@@ -127,6 +135,14 @@ test.describe('Weekly, monthly, quarterly, yearly', () => {
     expect(uploadName({ kind: 'sales', vendor: '', source: 'count' })).toBe('Plates sold on a count');
   });
 
+  test('the invoice date, or why there is none; and when it was uploaded', () => {
+    expect(invoiceDateLabel({ invoiceDate: '2026-11-28', source: 'upload' })).toBe('Nov 28, 2026');
+    expect(invoiceDateLabel({ invoiceDate: null, source: 'upload' })).toBe('none read');
+    expect(invoiceDateLabel({ invoiceDate: null, source: 'deliveries' })).toBe('not kept');
+    expect(uploadedLabel('2026-12-14T19:58:00Z')).toMatch(/^Dec 14, 2026, \d{1,2}:58 (AM|PM)$/);
+    expect(uploadedLabel('not a date')).toBe('');
+  });
+
   test('dates as shown', () => {
     expect(uploadDates({ docDate: '2026-11-30', dateFrom: null })).toBe('Nov 30, 2026');
     expect(uploadDates({ docDate: '2026-11-30', dateFrom: '2026-11-15' })).toBe('Nov 15 – Nov 30, 2026');
@@ -136,7 +152,7 @@ test.describe('Weekly, monthly, quarterly, yearly', () => {
 
 test.describe('The download', () => {
   const uploads = [
-    rec({ docDate: '2026-11-02', vendor: 'RNDC', total: 100, lines: [{ name: 'Tito’s', quantity: 4, price: 25, amount: 100 }] }),
+    rec({ docDate: '2026-11-02', invoiceDate: '2026-11-02', vendor: 'RNDC', total: 100, lines: [{ name: 'Tito’s', quantity: 4, price: 25, amount: 100 }] }),
     rec({ docDate: '2026-11-20', vendor: 'Breakthru', total: 200, quantity: 8, lines: [{ name: 'Campari', quantity: 8, price: 25, amount: 200 }] }),
     rec({ kind: 'sales', docDate: '2026-11-30', dateFrom: '2026-11-01', total: 1000, quantity: 70, fileName: 'pmix.xlsx' }),
   ];
@@ -146,12 +162,18 @@ test.describe('The download', () => {
     expect(r.sections.map((s) => s.title)).toEqual(['By month', 'Invoices', 'Sales reports', 'Invoice lines']);
     expect(r.sections[0].rows).toEqual([['Nov 2026', 2, 300, 1, 1000, 0.3]]);
     expect(r.sections[0].total).toEqual(['Total', 2, 300, 1, 1000, 0.3]);
-    expect(r.sections[1].rows).toContainEqual({ subtotal: ['Nov 2026 total', null, null, 2, 9, 300] });
+    const up = uploadedLabel('2026-12-01T17:00:00Z');
+    // Each invoice: the date printed on it (or that none was read) and when it was uploaded.
+    expect(r.sections[1].columns.slice(0, 2).map((c) => c.header)).toEqual(['Invoice date', 'Uploaded']);
+    expect(r.sections[1].rows).toContainEqual(['Nov 2, 2026', up, 'RNDC', null, 1, 1, 100]);
+    expect(r.sections[1].rows).toContainEqual(['none read', up, 'Breakthru', null, 1, 8, 200]);
+    expect(r.sections[1].rows).toContainEqual({ subtotal: ['Nov 2026 total', null, null, null, 2, 9, 300] });
+    expect(r.sections[2].rows).toContainEqual(['Nov 1 – Nov 30, 2026', up, 'pmix.xlsx', 1, 70, 1000]);
     expect(r.sections[3].rows).toEqual([
-      ['Nov 20, 2026', 'Breakthru', 'Campari', 8, 25, 200],
-      ['Nov 2, 2026', 'RNDC', 'Tito’s', 4, 25, 100],
+      ['none read', up, 'Breakthru', 'Campari', 8, 25, 200],
+      ['Nov 2, 2026', up, 'RNDC', 'Tito’s', 4, 25, 100],
     ]);
-    expect(r.sections[3].total).toEqual(['Total', null, null, null, null, 300]);
+    expect(r.sections[3].total).toEqual(['Total', null, null, null, null, null, 300]);
     expect(r.summary).toContainEqual(['Purchases as % of sales', '30.0%']);
 
     const book = readXlsx(new Uint8Array(await (await toExcel(r)).arrayBuffer()));

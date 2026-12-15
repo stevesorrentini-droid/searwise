@@ -67,17 +67,33 @@ export interface Delivery {
   receivedAt: string;
 }
 
-/** Deliveries from the last 120 days (counts further apart than that don't fill Received). */
+/**
+ * Deliveries from the last 400 days, by the invoices' dates, so a count entered late (or for a day
+ * long past) still fills Received from the invoices dated before it.
+ */
 export async function listDeliveries(db: SupabaseClient, venueId: string): Promise<Delivery[]> {
-  const since = new Date(Date.now() - 120 * 24 * 60 * 60 * 1000).toISOString();
+  const since = new Date(Date.now() - 400 * 24 * 60 * 60 * 1000).toISOString();
   const { data, error } = await db
     .from('food_deliveries')
     .select('ingredient_id, packs, received_at')
     .eq('venue_id', venueId)
     .gte('received_at', since)
-    .order('received_at', { ascending: false });
+    .order('received_at', { ascending: false })
+    .limit(10000);
   if (error) throw new Error(error.message);
   return (data ?? []).map((r) => ({ ingredientId: String(r.ingredient_id), packs: Number(r.packs), receivedAt: String(r.received_at) }));
+}
+
+/**
+ * When an invoice's food counts as received: midday on the date printed on it (so a count taken that
+ * evening includes it), or now when it has no date. yyyy-mm-dd in.
+ */
+export function receivedAtFor(invoiceDay: string, now: Date = new Date()): string {
+  const [y, m, d] = (invoiceDay || '').split('-').map(Number);
+  if (!y || !m || !d) return now.toISOString();
+  const at = new Date(y, m - 1, d, 12);
+  if (Number.isNaN(at.getTime())) return now.toISOString();
+  return at > now ? now.toISOString() : at.toISOString();
 }
 
 /** Logs what came in on a scanned invoice, so the next count's Received fills itself. */
@@ -86,12 +102,23 @@ export async function recordDeliveries(
   venueId: string,
   rows: { ingredientId: string; packs: number }[],
   vendor: string,
+  /** The invoice's date as a moment (receivedAtFor), and its id on Invoices & sales, so a date fixed there moves them too. */
+  opts: { receivedAt?: string; uploadId?: string } = {},
 ): Promise<number> {
   const clean = rows.filter((r) => r.packs > 0 && r.packs <= 100000);
   if (clean.length === 0) return 0;
   const { error } = await db
     .from('food_deliveries')
-    .insert(clean.map((r) => ({ venue_id: venueId, ingredient_id: r.ingredientId, packs: Math.round(r.packs * 10000) / 10000, vendor: vendor.slice(0, 120) })));
+    .insert(
+      clean.map((r) => ({
+        venue_id: venueId,
+        ingredient_id: r.ingredientId,
+        packs: Math.round(r.packs * 10000) / 10000,
+        vendor: vendor.slice(0, 120),
+        ...(opts.receivedAt ? { received_at: opts.receivedAt } : {}),
+        ...(opts.uploadId ? { upload_id: opts.uploadId } : {}),
+      })),
+    );
   if (error) throw new Error(error.message);
   return clean.length;
 }

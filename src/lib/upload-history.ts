@@ -35,8 +35,10 @@ export interface UploadLine {
 export interface UploadRecord {
   id: string;
   kind: UploadKind;
-  /** yyyy-mm-dd: the invoice's date, or the last day the sales report covers. */
+  /** yyyy-mm-dd: the day it's filed under: the invoice's printed date (else its upload day), or the last day a sales report covers. */
   docDate: string;
+  /** yyyy-mm-dd: the date printed on an invoice, or null when none was read (or it wasn't kept). */
+  invoiceDate: string | null;
   /** yyyy-mm-dd: a sales report's first day, or null. */
   dateFrom: string | null;
   vendor: string;
@@ -44,6 +46,7 @@ export interface UploadRecord {
   total: number;
   quantity: number;
   lines: UploadLine[];
+  /** When it was uploaded (saved). */
   createdAt: string;
   userId: string | null;
   /**
@@ -104,9 +107,11 @@ export function invoiceUpload(
     // No quantity on the line: its price is kept, but it adds nothing to the total.
     return { name: l.name.slice(0, 200), quantity, price, amount: price === null || quantity === 0 ? null : round2(quantity * price) };
   });
+  const printed = invoiceDay(invoice.invoiceDate, today) || null;
   return {
     kind: 'invoice',
-    docDate: invoiceDay(invoice.invoiceDate, today) || dayOf(today),
+    docDate: printed ?? dayOf(today),
+    invoiceDate: printed,
     dateFrom: null,
     vendor: invoice.vendor.slice(0, 120),
     fileName: fileName.slice(0, 200),
@@ -138,6 +143,7 @@ export function salesUpload(
   return {
     kind: 'sales',
     docDate: to,
+    invoiceDate: null,
     dateFrom: from,
     vendor: '',
     fileName: fileName.slice(0, 200),
@@ -200,6 +206,25 @@ export function groupUploads(uploads: UploadRecord[], grain: HistoryGrain): Hist
   return [...map.values()].sort((a, b) => b.key.replace(/^W/, '').localeCompare(a.key.replace(/^W/, '')));
 }
 
+/** "Nov 28, 2026" for a yyyy-mm-dd day. */
+export function dayLabel(day: string): string {
+  const [y, m, d] = day.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+/** When it was uploaded, in this browser's time zone: "Dec 14, 2026, 2:58 PM". */
+export function uploadedLabel(createdAt: string): string {
+  const at = new Date(createdAt);
+  if (Number.isNaN(at.getTime())) return '';
+  return at.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
+/** The date printed on an invoice, or why there isn't one. */
+export function invoiceDateLabel(u: Pick<UploadRecord, 'invoiceDate' | 'source'>): string {
+  if (u.invoiceDate) return dayLabel(u.invoiceDate);
+  return u.source === 'deliveries' ? 'not kept' : 'none read';
+}
+
 /** "Nov 15 – 30, 2026" or "Nov 30, 2026" */
 export function uploadDates(u: Pick<UploadRecord, 'docDate' | 'dateFrom'>): string {
   const fmt = (day: string, year: boolean) => {
@@ -232,6 +257,7 @@ function fromRow(r: Record<string, unknown>): UploadRecord {
     id: String(r.id),
     kind: r.kind === 'sales' ? 'sales' : 'invoice',
     docDate: String(r.doc_date),
+    invoiceDate: r.invoice_date ? String(r.invoice_date) : null,
     dateFrom: r.date_from ? String(r.date_from) : null,
     vendor: String(r.vendor ?? ''),
     fileName: String(r.file_name ?? ''),
@@ -247,7 +273,7 @@ function fromRow(r: Record<string, unknown>): UploadRecord {
 export async function listUploads(db: SupabaseClient, venueId: string): Promise<UploadRecord[]> {
   const { data, error } = await db
     .from('food_upload_history')
-    .select('id, kind, doc_date, date_from, vendor, file_name, total, quantity, lines, created_at, user_id, source_key')
+    .select('id, kind, doc_date, invoice_date, date_from, vendor, file_name, total, quantity, lines, created_at, user_id, source_key')
     .eq('venue_id', venueId)
     .order('doc_date', { ascending: false })
     .limit(2000);
@@ -258,21 +284,27 @@ export async function listUploads(db: SupabaseClient, venueId: string): Promise<
 /** Told across the page when something new is filed, so the Invoices & sales list loads again. */
 export const UPLOADS_CHANGED_EVENT = 'searwise:uploads-changed';
 
+/** Told across the page when an invoice's date is fixed: what it brought in moved with it. */
+export const INVOICE_DATE_FIXED_EVENT = 'searwise:invoice-date-fixed';
+
 /** Files one, and says so on the page. A failure never stops what was being saved. */
-export async function fileUpload(db: SupabaseClient, venueId: string, u: NewUpload): Promise<void> {
+export async function fileUpload(db: SupabaseClient, venueId: string, u: NewUpload, id?: string): Promise<void> {
   try {
-    await logUpload(db, venueId, u);
+    await logUpload(db, venueId, u, id);
     if (typeof window !== 'undefined') window.dispatchEvent(new Event(UPLOADS_CHANGED_EVENT));
   } catch (e) {
     console.error('Filing the upload failed', e);
   }
 }
 
-export async function logUpload(db: SupabaseClient, venueId: string, u: NewUpload): Promise<void> {
+/** `id`: chosen up front for an invoice, so the deliveries it brought in carry it. */
+export async function logUpload(db: SupabaseClient, venueId: string, u: NewUpload, id?: string): Promise<void> {
   const { error } = await db.from('food_upload_history').insert({
+    ...(id ? { id } : {}),
     venue_id: venueId,
     kind: u.kind,
     doc_date: u.docDate,
+    invoice_date: u.invoiceDate,
     date_from: u.dateFrom,
     vendor: u.vendor,
     file_name: u.fileName,
@@ -283,7 +315,26 @@ export async function logUpload(db: SupabaseClient, venueId: string, u: NewUploa
   if (error) throw new Error(friendlyDbError(error.message));
 }
 
+/**
+ * Fixes the date printed on a filed invoice (yyyy-mm-dd, or null to clear it). The database refiles
+ * it under that date, or its upload day when cleared, and sends back both.
+ */
+export async function setInvoiceDate(db: SupabaseClient, id: string, day: string | null): Promise<{ docDate: string; invoiceDate: string | null }> {
+  const { data, error } = await db.from('food_upload_history').update({ invoice_date: day }).eq('id', id).select('doc_date, invoice_date');
+  if (error) throw new Error(friendlyDbError(error.message));
+  const row = (data ?? [])[0] as { doc_date: string; invoice_date: string | null } | undefined;
+  if (!row) throw new Error('Only a manager, or whoever uploaded it, can change this date.');
+  return { docDate: String(row.doc_date), invoiceDate: row.invoice_date ? String(row.invoice_date) : null };
+}
+
 export async function deleteUpload(db: SupabaseClient, id: string): Promise<void> {
   const { error } = await db.from('food_upload_history').delete().eq('id', id);
   if (error) throw new Error(friendlyDbError(error.message));
+}
+
+/** A fresh id for an invoice on Invoices & sales. */
+export function newUploadId(): string {
+  return typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => Math.floor(Math.random() * 16).toString(16));
 }

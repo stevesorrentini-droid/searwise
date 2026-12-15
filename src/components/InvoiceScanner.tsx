@@ -19,15 +19,16 @@ import {
   type LineCategory,
   type SaveSummary,
 } from '@/lib/invoice';
-import { recordDeliveries } from '@/lib/inventory-db';
+import { receivedAtFor, recordDeliveries } from '@/lib/inventory-db';
 import { parseAmount } from '@/lib/parse';
 import { applyUpdates, priceRiseReport, type PriceAlertReport } from '@/lib/price-alerts';
 import { SAMPLE_BEFORE, SAMPLE_DISHES, sampleRead } from '@/lib/sample-invoice';
 import { getSupabase } from '@/lib/supabase';
 import { MAX_UPLOAD_BYTES, TOO_BIG_UPLOAD } from '@/lib/uploads';
 import { uploadBigFile } from '@/lib/upload-client';
-import { fileUpload, invoiceUpload } from '@/lib/upload-history';
+import { dayLabel, dayOf, fileUpload, invoiceDay, invoiceUpload, newUploadId } from '@/lib/upload-history';
 import { useAuth } from './AuthProvider';
+import SearLoader from './SearLoader';
 import { useKitchen } from './KitchenProvider';
 import { useVenue } from './VenueProvider';
 import { ErrorText, UnitSelect, inputClass } from './ui';
@@ -325,18 +326,31 @@ export default function InvoiceScanner() {
     let delivered = 0;
     let deliveryError: string | null = null;
     const db = getSupabase();
+    const savedLines = ticked.filter((l) => !failed[l.id]);
+    // This invoice's id on Invoices & sales, chosen up front so its deliveries carry it: fixing the
+    // invoice's date there later moves what it brought in to that date too.
+    const uploadId = newUploadId();
+    const fileIt = !step.sample && Boolean(db && venueId) && savedLines.length > 0;
     if (!step.sample && received.length && db && venueId) {
       try {
-        delivered = await recordDeliveries(db, venueId, received, step.vendor);
+        // Received on the invoice's date, not the day it was scanned, so it lands in the right count.
+        delivered = await recordDeliveries(db, venueId, received, step.vendor, {
+          receivedAt: receivedAtFor(invoiceDay(step.invoiceDate)),
+          ...(fileIt ? { uploadId } : {}),
+        });
         track('deliveries_logged', { lines: delivered });
       } catch {
         deliveryError = "The prices are saved, but what came in couldn't be logged for your next count. Enter it as Received when you count.";
       }
     }
     // Filed under Invoices & sales: the vendor, the date on it, its lines and what it cost.
-    const savedLines = ticked.filter((l) => !failed[l.id]);
-    if (!step.sample && db && venueId && savedLines.length) {
-      void fileUpload(db, venueId, invoiceUpload({ vendor: step.vendor, invoiceDate: step.invoiceDate }, savedLines.map((l) => ({ name: l.name, quantity: l.quantity, cost: l.price }))));
+    if (fileIt && db && venueId) {
+      void fileUpload(
+        db,
+        venueId,
+        invoiceUpload({ vendor: step.vendor, invoiceDate: step.invoiceDate }, savedLines.map((l) => ({ name: l.name, quantity: l.quantity, cost: l.price }))),
+        uploadId,
+      );
     }
     if (summary.failed) {
       // Keep the lines that didn't save on screen, with why, so they can be fixed and saved again.
@@ -420,9 +434,11 @@ export default function InvoiceScanner() {
         ))}
 
       {step.kind === 'reading' && (
-        <p className="text-sm text-cream" role="status" data-testid="invoice-reading">
-          {step.uploading ? 'Uploading your file… then reading it, which usually takes 10 to 30 seconds.' : 'Reading your invoice… This usually takes 10 to 30 seconds.'}
-        </p>
+        <SearLoader
+          label={step.uploading ? 'Uploading your file…' : 'Reading your invoice…'}
+          hint={step.uploading ? 'Then reading it, which usually takes 10 to 30 seconds.' : 'This usually takes 10 to 30 seconds.'}
+          testId="invoice-reading"
+        />
       )}
 
       {step.kind === 'review' && (
@@ -438,8 +454,35 @@ export default function InvoiceScanner() {
             </p>
           )}
           <p className="text-sm text-muted" data-testid="invoice-review">
-            {[step.vendor || 'Invoice', step.invoiceDate, `${lines.length} line${lines.length === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}
+            {[step.vendor || 'Invoice', step.sample ? step.invoiceDate : '', `${lines.length} line${lines.length === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}
           </p>
+          {/* The date printed on it (as read, or fixed here) files it on Invoices & sales; when it was uploaded is kept too. */}
+          {!step.sample && (
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm" data-testid="invoice-dates">
+              <label className="flex items-center gap-2 text-muted">
+                Invoice date
+                <input
+                  type="date"
+                  value={invoiceDay(step.invoiceDate)}
+                  max={dayOf()}
+                  onChange={(e) => setStep({ ...step, invoiceDate: e.target.value })}
+                  className="rounded-md border border-line bg-raised px-2 py-1 text-cream"
+                  data-testid="invoice-date"
+                />
+              </label>
+              <span className="text-muted">
+                Uploaded{' '}
+                <span className="text-cream" data-testid="invoice-uploaded-date">
+                  {dayLabel(dayOf())}
+                </span>
+              </span>
+              {!invoiceDay(step.invoiceDate) && (
+                <span className="w-full text-xs text-bad" data-testid="invoice-no-date">
+                  No date was read on this invoice. Add it, or it&apos;s filed under today on Invoices &amp; sales.
+                </span>
+              )}
+            </div>
+          )}
           <ul className="flex flex-col gap-3">
             {lines.map((l) => (
               <li key={l.id} className={'flex flex-col gap-2 rounded-lg border p-3 ' + (l.include ? 'border-line' : 'border-line/50 opacity-80')} data-testid="invoice-line">

@@ -130,6 +130,41 @@ export function receivedSince(deliveries: { ingredientId: string; packs: number;
   return out;
 }
 
+/**
+ * What came in for a count, by the invoices' dates: after the count before it (`fromIso`; nothing
+ * when there's none, since the first count is where stock starts) up to and including this count's
+ * moment (`toIso`).
+ */
+export function receivedBetween(
+  deliveries: { ingredientId: string; packs: number; receivedAt: string }[],
+  fromIso: string | null,
+  toIso: string,
+): Map<string, number> {
+  const out = new Map<string, number>();
+  if (!fromIso) return out;
+  const from = Date.parse(fromIso);
+  const to = Date.parse(toIso);
+  for (const d of deliveries) {
+    const at = Date.parse(d.receivedAt);
+    if (!(at > from) || !(at <= to)) continue;
+    out.set(d.ingredientId, round6((out.get(d.ingredientId) ?? 0) + nonNegative(d.packs)));
+  }
+  return out;
+}
+
+/**
+ * A count's date changed: Received follows the invoices for the new dates. A line still holding what
+ * the invoices said for the old dates takes the new amount; one typed by hand is kept.
+ */
+export function refillReceived<L extends { ingredientId: string; received: number }>(lines: L[], before: Map<string, number>, after: Map<string, number>): L[] {
+  return lines.map((l) => {
+    const was = round6(before.get(l.ingredientId) ?? 0);
+    if (round6(l.received) !== was) return l;
+    const now = round6(after.get(l.ingredientId) ?? 0);
+    return now === l.received ? l : { ...l, received: now };
+  });
+}
+
 export interface OrderLine {
   ingredientId: string;
   name: string;
@@ -265,7 +300,9 @@ export interface VarianceLine {
   packUnit: Unit;
   used: number;
   expected: number;
-  /** used − expected, in packs. Positive: more went out than plates sold explain (waste, heavy portions, comps, theft). */
+  /** Logged on the Waste log in this period (spoiled, dropped, staff meals…), in packs. */
+  wasted: number;
+  /** used − expected − wasted, in packs. Positive: more went out than plates sold and the waste log explain (heavy portions, unlogged waste, theft). */
   gap: number;
   /** gap × price per pack. */
   gapValue: number;
@@ -273,12 +310,13 @@ export interface VarianceLine {
   gapPct: number | null;
 }
 
-/** Where the money went: actual use vs what sales explain, biggest dollar gap first. */
-export function variance(usage: Usage[], expected: Map<string, number>): VarianceLine[] {
+/** Where the money went: actual use vs what sales and logged waste explain, biggest dollar gap first. */
+export function variance(usage: Usage[], expected: Map<string, number>, wasted: Map<string, number> = new Map()): VarianceLine[] {
   return usage
     .map((u) => {
       const exp = expected.get(u.ingredientId) ?? 0;
-      const gap = round6(u.used - exp);
+      const waste = wasted.get(u.ingredientId) ?? 0;
+      const gap = round6(u.used - exp - waste);
       return {
         ingredientId: u.ingredientId,
         name: u.name,
@@ -286,6 +324,7 @@ export function variance(usage: Usage[], expected: Map<string, number>): Varianc
         packUnit: u.packUnit,
         used: u.used,
         expected: exp,
+        wasted: waste,
         gap,
         gapValue: gap * u.price,
         gapPct: exp > 0 ? gap / exp : null,
@@ -297,13 +336,16 @@ export function variance(usage: Usage[], expected: Map<string, number>): Varianc
 export interface VarianceSummary {
   usedValue: number;
   expectedValue: number;
+  /** Logged waste, at the count's prices. */
+  wastedValue: number;
   gapValue: number;
 }
 
-export function summarizeVariance(usage: Usage[], expected: Map<string, number>): VarianceSummary {
+export function summarizeVariance(usage: Usage[], expected: Map<string, number>, wasted: Map<string, number> = new Map()): VarianceSummary {
   const usedValue = usage.reduce((s, u) => s + u.used * u.price, 0);
   const expectedValue = usage.reduce((s, u) => s + (expected.get(u.ingredientId) ?? 0) * u.price, 0);
-  return { usedValue, expectedValue, gapValue: usedValue - expectedValue };
+  const wastedValue = usage.reduce((s, u) => s + (wasted.get(u.ingredientId) ?? 0) * u.price, 0);
+  return { usedValue, expectedValue, wastedValue, gapValue: usedValue - expectedValue - wastedValue };
 }
 
 /** The count just before this one (by date), or null for the first. */

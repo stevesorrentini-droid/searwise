@@ -25,6 +25,7 @@ import { parseAmount } from '@/lib/parse';
 import { getSupabase } from '@/lib/supabase';
 import { parseCsv, readXlsx, SpreadsheetError, toCsv, type Grid } from '@/lib/table-files';
 import { useAuth } from './AuthProvider';
+import SearLoader from './SearLoader';
 import { attachFile, prepareFile } from './InvoiceScanner';
 import { useKitchen } from './KitchenProvider';
 import { useVenue } from './VenueProvider';
@@ -339,9 +340,7 @@ export default function InventoryImport({ onSaved, onClose }: { onSaved: (count:
       )}
 
       {step.kind === 'reading' && (
-        <p className="text-sm text-cream" role="status" data-testid="import-reading">
-          {step.what}
-        </p>
+        <SearLoader label={step.what} hint="A long list can take a minute." testId="import-reading" />
       )}
 
       {step.kind === 'review' && plan && (

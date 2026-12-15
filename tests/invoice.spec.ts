@@ -71,7 +71,8 @@ test.describe('Scan an invoice', () => {
     const { uploads, ingredientsSent, deliveriesSent, historySent } = await setup(page);
     await page.getByTestId('invoice-file').setInputFiles(PDF);
 
-    await expect(page.getByTestId('invoice-review')).toHaveText('US Foods · 12/08/2026 · 5 lines');
+    await expect(page.getByTestId('invoice-review')).toHaveText('US Foods · 5 lines');
+    await expect(page.getByTestId('invoice-date')).toHaveValue('2026-12-08');
     expect(uploads[0].auth).toBe('Bearer test-access-token');
     // $115.60 / 40 lb = $2.89; $129.60 / 40 lb = $3.24.
     await expect(line(page, 'Chicken breast, boneless skinless').getByTestId('invoice-line-match')).toContainText(
@@ -127,22 +128,32 @@ test.describe('Scan an invoice', () => {
     // And filed under Invoices & sales: the vendor, the date on it, its lines and what it cost.
     await expect.poll(() => historySent.length).toBe(1);
     const filed = historySent[0].body as { kind: string; vendor: string; doc_date: string; lines: unknown[]; total: number };
-    expect(filed).toMatchObject({ kind: 'invoice', vendor: 'US Foods', doc_date: '2026-12-08', venue_id: TEST_VENUE.id });
+    expect(filed).toMatchObject({ kind: 'invoice', vendor: 'US Foods', doc_date: '2026-12-08', invoice_date: '2026-12-08', venue_id: TEST_VENUE.id });
     expect(filed.lines).toHaveLength(4);
     expect(filed.total).toBeGreaterThan(0);
+    // What came in counts on the date printed on the invoice (midday), not the day it was scanned,
+    // and carries the invoice's id, so fixing its date on Invoices & sales moves it too.
+    const id = (filed as unknown as { id: string }).id;
+    expect(id).toMatch(/^[0-9a-f-]{36}$/);
+    for (const d of logged as unknown as { received_at: string; upload_id: string }[]) {
+      expect(d.upload_id).toBe(id);
+      expect(d.received_at).toBe(new Date(2026, 11, 8, 12).toISOString());
+    }
   });
 
   test('an invoice being checked survives a reload, and clears once saved or thrown away', async ({ page }) => {
     await setup(page);
     await page.getByTestId('invoice-file').setInputFiles(PDF);
-    await expect(page.getByTestId('invoice-review')).toHaveText('US Foods · 12/08/2026 · 5 lines');
+    await expect(page.getByTestId('invoice-review')).toHaveText('US Foods · 5 lines');
+    await expect(page.getByTestId('invoice-date')).toHaveValue('2026-12-08');
     await line(page, 'Romaine hearts').getByTestId('invoice-line-use-match').click();
 
     await page.reload();
     await page.locator('[data-hydrated="true"]').waitFor({ state: 'attached' });
     await page.getByRole('tab', { name: 'Ingredients' }).click();
     await expect(page.getByTestId('invoice-resumed')).toContainText('Picked up where you left off');
-    await expect(page.getByTestId('invoice-review')).toHaveText('US Foods · 12/08/2026 · 5 lines');
+    await expect(page.getByTestId('invoice-review')).toHaveText('US Foods · 5 lines');
+    await expect(page.getByTestId('invoice-date')).toHaveValue('2026-12-08');
     // The choice made before the reload is still there.
     await expect(line(page, 'Romaine hearts').getByTestId('invoice-line-match')).toContainText('Updates your Romaine');
 
@@ -153,6 +164,28 @@ test.describe('Scan an invoice', () => {
     await page.getByRole('tab', { name: 'Ingredients' }).click();
     await expect(page.getByTestId('invoice-resumed')).toHaveCount(0);
     await expect(page.getByTestId('invoice-open')).toBeVisible();
+  });
+
+  test('no date read on an invoice: the review says so, and a date put in is the one kept', async ({ page }) => {
+    const { historySent } = await setup(page);
+    await page.unroute('**/api/invoices/read');
+    await page.route('**/api/invoices/read', (route) =>
+      route.fulfill({
+        json: {
+          vendor: 'Baldor',
+          invoiceDate: '',
+          lines: [{ id: 'l1', name: 'Lemons', category: 'produce', pack_text: '115 CT', pack_size: 115, pack_unit: 'each', price: 40.8, quantity: 1, catch_weight: false, note: '', include: true }],
+        },
+      }),
+    );
+    await page.getByTestId('invoice-file').setInputFiles(PDF);
+    await expect(page.getByTestId('invoice-no-date')).toBeVisible();
+    await expect(page.getByTestId('invoice-uploaded-date')).toHaveText(new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }));
+    await page.getByTestId('invoice-date').fill('2026-12-01');
+    await expect(page.getByTestId('invoice-no-date')).toHaveCount(0);
+    await page.getByTestId('invoice-save').click();
+    await expect.poll(() => historySent.length).toBe(1);
+    expect(historySent[0].body).toMatchObject({ doc_date: '2026-12-01', invoice_date: '2026-12-01', vendor: 'Baldor' });
   });
 
   test('a photo is shrunk to a JPEG in the browser before upload', async ({ page }) => {
