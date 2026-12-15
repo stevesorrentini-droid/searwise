@@ -28,6 +28,7 @@ import { MAX_UPLOAD_BYTES, TOO_BIG_UPLOAD } from '@/lib/uploads';
 import { uploadBigFile } from '@/lib/upload-client';
 import { dayLabel, dayOf, fileUpload, invoiceDay, invoiceUpload } from '@/lib/upload-history';
 import { useAuth } from './AuthProvider';
+import SearLoader from './SearLoader';
 import { useKitchen } from './KitchenProvider';
 import { useVenue } from './VenueProvider';
 import { ErrorText, UnitSelect, inputClass } from './ui';
@@ -420,9 +421,11 @@ export default function InvoiceScanner() {
         ))}
 
       {step.kind === 'reading' && (
-        <p className="text-sm text-cream" role="status" data-testid="invoice-reading">
-          {step.uploading ? 'Uploading your file… then reading it, which usually takes 10 to 30 seconds.' : 'Reading your invoice… This usually takes 10 to 30 seconds.'}
-        </p>
+        <SearLoader
+          label={step.uploading ? 'Uploading your file…' : 'Reading your invoice…'}
+          hint={step.uploading ? 'Then reading it, which usually takes 10 to 30 seconds.' : 'This usually takes 10 to 30 seconds.'}
+          testId="invoice-reading"
+        />
       )}
 
       {step.kind === 'review' && (

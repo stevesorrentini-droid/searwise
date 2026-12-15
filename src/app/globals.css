@@ -115,3 +115,65 @@ select option {
     color: #333;
   }
 }
+
+/*
+ * The sear loader (components/SearLoader.tsx): the flame flickers, the steak sizzles and flips, steam
+ * rises. With "reduce motion" on, a still pan.
+ */
+.sear .sear-steak {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: sear-flip 2.8s ease-in-out infinite;
+}
+.sear .sear-flame {
+  transform-box: fill-box;
+  transform-origin: bottom;
+  animation: sear-flicker 0.7s ease-in-out infinite alternate;
+}
+.sear .sear-steam {
+  opacity: 0;
+  animation: sear-steam 2.1s ease-out infinite;
+}
+.sear .sear-steam-2 {
+  animation-delay: 0.7s;
+}
+.sear .sear-steam-3 {
+  animation-delay: 1.4s;
+}
+.sear .sear-pop {
+  opacity: 0;
+  animation: sear-pop 0.9s ease-out infinite;
+}
+.sear .sear-pop-2 {
+  animation-delay: 0.45s;
+}
+@keyframes sear-flip {
+  0%, 55% { transform: translateY(0) scaleY(1); }
+  68% { transform: translateY(-22px) scaleY(-1); }
+  80%, 100% { transform: translateY(0) scaleY(-1); }
+}
+@keyframes sear-flicker {
+  from { transform: scaleY(0.88) scaleX(1.04); }
+  to { transform: scaleY(1.08) scaleX(0.96); }
+}
+@keyframes sear-steam {
+  0% { transform: translateY(6px); opacity: 0; }
+  30% { opacity: 0.7; }
+  100% { transform: translateY(-10px); opacity: 0; }
+}
+@keyframes sear-pop {
+  0% { transform: translateY(0); opacity: 0; }
+  30% { opacity: 1; }
+  100% { transform: translateY(-8px); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sear .sear-steak,
+  .sear .sear-flame {
+    animation: none;
+  }
+  .sear .sear-steam,
+  .sear .sear-pop {
+    animation: none;
+    opacity: 0;
+  }
+}

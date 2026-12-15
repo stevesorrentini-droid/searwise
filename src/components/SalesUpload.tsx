@@ -10,6 +10,7 @@ import { reportLabel } from '@/lib/sales-periods';
 import { useAuth } from './AuthProvider';
 import { useVenue } from './VenueProvider';
 import { attachFile, prepareFile } from './InvoiceScanner';
+import SearLoader from './SearLoader';
 import { ErrorText } from './ui';
 
 type Step =
@@ -197,9 +198,7 @@ export default function SalesUpload({
       </div>
       {dishes.length === 0 && <p className="text-xs text-muted">Save your dishes with a menu price first, so the report has something to match.</p>}
       {step.kind === 'reading' && (
-        <p className="text-sm text-cream" role="status" data-testid="sales-reading">
-          {step.what}
-        </p>
+        <SearLoader size="sm" label={step.what} testId="sales-reading" />
       )}
       {step.kind === 'idle' && step.error && <ErrorText testId="sales-error">{step.error}</ErrorText>}
     </div>
