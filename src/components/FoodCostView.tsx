@@ -4,14 +4,31 @@ import { useMemo, useState } from 'react';
 import { track } from '@/lib/analytics';
 import { formatMoney, formatPct } from '@/lib/costing';
 import type { Dish } from '@/lib/dishes';
-import { costBuckets, costPct, usedShares, bucketLabel, type CategoryPick, type Grain } from '@/lib/food-cost';
+import {
+  bucketLabel,
+  bucketRange,
+  costBuckets,
+  costPct,
+  dayOfIso,
+  purchasesIn,
+  rangeBucket,
+  usedShares,
+  wasteIn,
+  type Bucket,
+  type CategoryPick,
+  type DayRange,
+  type Grain,
+} from '@/lib/food-cost';
 import { CATEGORIES, CATEGORY_LABELS, type Ingredient } from '@/lib/ingredients';
 import type { FoodCount } from '@/lib/inventory';
 
-const GRAINS: { id: Grain; label: string }[] = [
+type Pick = Grain | 'dates';
+
+const GRAINS: { id: Pick; label: string }[] = [
   { id: 'month', label: 'Month' },
   { id: 'quarter', label: 'Quarter' },
   { id: 'year', label: 'Year' },
+  { id: 'dates', label: 'Pick dates' },
 ];
 
 const dayText = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
@@ -21,14 +38,41 @@ const dayText = (iso: string) => new Date(iso).toLocaleDateString('en-US', { mon
  * year, for the whole kitchen or one category, and where the money went. A period runs count to
  * count and falls where the count that closes it does.
  */
-export default function FoodCostView({ counts, dishes, ingredients }: { counts: FoodCount[]; dishes: Dish[]; ingredients: Ingredient[] }) {
-  const [grain, setGrain] = useState<Grain>('month');
+export default function FoodCostView({
+  counts,
+  dishes,
+  ingredients,
+  uploads = [],
+  waste = [],
+}: {
+  counts: FoodCount[];
+  dishes: Dish[];
+  ingredients: Ingredient[];
+  /** Invoices, by the date on them: what was bought. */
+  uploads?: { kind: string; docDate: string; total: number }[];
+  /** Waste, by the day it happened. */
+  waste?: { loggedAt: string; amount: number; unitCost: number }[];
+}) {
+  const [grain, setGrain] = useState<Pick>('month');
   const [category, setCategory] = useState<CategoryPick>('all');
-  const buckets = useMemo(() => costBuckets(counts, dishes, ingredients, grain), [counts, dishes, ingredients, grain]);
+  // "Pick dates": any stretch of days, from the first of this month to today until changed.
+  const [range, setRange] = useState<DayRange>(() => {
+    const today = dayOfIso(new Date().toISOString());
+    return { from: `${today.slice(0, 7)}-01`, to: today };
+  });
+  const custom = useMemo(() => (grain === 'dates' ? rangeBucket(counts, dishes, ingredients, range) : null), [counts, dishes, ingredients, grain, range]);
+  const buckets: Bucket[] = useMemo(
+    () => (grain === 'dates' ? (custom ? [custom] : []) : costBuckets(counts, dishes, ingredients, grain)),
+    [counts, dishes, ingredients, grain, custom],
+  );
   const [openKey, setOpenKey] = useState<string | null>(null);
   if (counts.length < 2) return null;
   const open = buckets.find((b) => b.key === openKey) ?? buckets[0];
   const shares = open ? usedShares(open) : [];
+  const openRange = open ? (open.key === 'dates' ? range : bucketRange(open.key)) : null;
+  const purchases = openRange ? purchasesIn(uploads, openRange) : null;
+  const wasted = openRange ? wasteIn(waste, openRange) : null;
+  const nameOf = (b: Bucket) => (b.key === 'dates' ? b.label : bucketLabel(b.key, grain === 'month'));
 
   return (
     <section className="flex flex-col gap-4 rounded-xl border border-line bg-panel p-5" data-testid="food-cost">
@@ -47,6 +91,7 @@ export default function FoodCostView({ counts, dishes, ingredients }: { counts: 
                 onClick={() => {
                   setGrain(g.id);
                   setOpenKey(null);
+                  if (g.id === 'dates') track('inventory_dates_picked', { custom: true });
                   track('food_cost_compare_viewed', { grain: g.id, category });
                 }}
                 className={'min-h-9 rounded-md px-3 text-sm ' + (grain === g.id ? 'bg-copper font-medium text-ink' : 'border border-line text-muted hover:text-cream')}
@@ -76,11 +121,45 @@ export default function FoodCostView({ counts, dishes, ingredients }: { counts: 
         </div>
       </div>
 
+      {grain === 'dates' && (
+        <div className="flex flex-wrap items-end gap-2" data-testid="food-cost-dates">
+          <label className="flex flex-col gap-1 text-xs text-muted">
+            From
+            <input
+              type="date"
+              value={range.from}
+              max={range.to}
+              onChange={(e) => e.target.value && setRange({ from: e.target.value, to: range.to < e.target.value ? e.target.value : range.to })}
+              className="min-h-9 rounded-md border border-line bg-raised px-3 text-sm text-cream"
+              data-testid="food-cost-from"
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-xs text-muted">
+            To
+            <input
+              type="date"
+              value={range.to}
+              min={range.from}
+              onChange={(e) => e.target.value && setRange({ from: range.from > e.target.value ? e.target.value : range.from, to: e.target.value })}
+              className="min-h-9 rounded-md border border-line bg-raised px-3 text-sm text-cream"
+              data-testid="food-cost-to"
+            />
+          </label>
+          {custom && (
+            <p className="pb-2 text-xs text-muted" data-testid="food-cost-range-counts">
+              {custom.counts === 0
+                ? 'No counts in these dates. Stock shown is from your last count before them.'
+                : `${custom.counts} ${custom.counts === 1 ? 'count' : 'counts'}, ${custom.periods} ${custom.periods === 1 ? 'period' : 'periods'} ending in these dates.`}
+            </p>
+          )}
+        </div>
+      )}
+
       <div className="overflow-x-auto">
         <table className="w-full min-w-[30rem] text-sm">
           <thead>
             <tr className="text-left text-xs uppercase tracking-wider text-muted">
-              <th className="py-2 font-normal">{GRAINS.find((g) => g.id === grain)!.label}</th>
+              <th className="py-2 font-normal">{grain === 'dates' ? 'Dates' : GRAINS.find((g) => g.id === grain)!.label}</th>
               <th className="py-2 text-right font-normal">Used</th>
               <th className="py-2 text-right font-normal">Sales</th>
               <th className="py-2 text-right font-normal">Food cost</th>
@@ -98,7 +177,7 @@ export default function FoodCostView({ counts, dishes, ingredients }: { counts: 
                 >
                   <td className="py-2">
                     <button type="button" className="text-left" onClick={() => setOpenKey(b.key)} data-testid="food-cost-label">
-                      {bucketLabel(b.key, grain === 'month')}
+                      {nameOf(b)}
                     </button>
                     {b.periodsWithoutSales > 0 && (
                       <span className="block text-xs text-muted">
@@ -125,7 +204,7 @@ export default function FoodCostView({ counts, dishes, ingredients }: { counts: 
       {open && (
         <div className="flex flex-col gap-2 border-t border-line pt-3" data-testid="food-cost-detail">
           <p className="text-sm text-cream">
-            {bucketLabel(open.key, grain === 'month')}
+            {nameOf(open)}
             {open.opening && open.closing && (
               <span className="text-muted">
                 {' '}
@@ -133,6 +212,26 @@ export default function FoodCostView({ counts, dishes, ingredients }: { counts: 
               </span>
             )}
           </p>
+          {purchases && wasted && (
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-4">
+              <div>
+                <dt className="text-xs text-muted">Purchases</dt>
+                <dd className="tabular-nums text-cream" data-testid="food-cost-purchases">
+                  {formatMoney(purchases.total)}
+                </dd>
+                <dd className="text-xs text-muted">
+                  {purchases.invoices} {purchases.invoices === 1 ? 'invoice' : 'invoices'} dated in it
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted">Waste</dt>
+                <dd className="tabular-nums text-cream" data-testid="food-cost-waste">
+                  {formatMoney(wasted.total)}
+                </dd>
+                <dd className="text-xs text-muted">{wasted.entries} logged</dd>
+              </div>
+            </dl>
+          )}
           {shares.length > 0 && (
             <ul className="flex flex-col gap-1" data-testid="food-cost-shares">
               {shares.map((s) => (
@@ -148,6 +247,9 @@ export default function FoodCostView({ counts, dishes, ingredients }: { counts: 
               ))}
             </ul>
           )}
+          <p className="text-xs text-muted" data-testid="food-cost-by-date">
+            Everything here goes by the date it happened (the count date, the date on the invoice, the day waste was logged), however late it was entered.
+          </p>
         </div>
       )}
     </section>

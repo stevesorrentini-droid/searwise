@@ -130,6 +130,41 @@ export function receivedSince(deliveries: { ingredientId: string; packs: number;
   return out;
 }
 
+/**
+ * What came in for a count, by the invoices' dates: after the count before it (`fromIso`; nothing
+ * when there's none, since the first count is where stock starts) up to and including this count's
+ * moment (`toIso`).
+ */
+export function receivedBetween(
+  deliveries: { ingredientId: string; packs: number; receivedAt: string }[],
+  fromIso: string | null,
+  toIso: string,
+): Map<string, number> {
+  const out = new Map<string, number>();
+  if (!fromIso) return out;
+  const from = Date.parse(fromIso);
+  const to = Date.parse(toIso);
+  for (const d of deliveries) {
+    const at = Date.parse(d.receivedAt);
+    if (!(at > from) || !(at <= to)) continue;
+    out.set(d.ingredientId, round6((out.get(d.ingredientId) ?? 0) + nonNegative(d.packs)));
+  }
+  return out;
+}
+
+/**
+ * A count's date changed: Received follows the invoices for the new dates. A line still holding what
+ * the invoices said for the old dates takes the new amount; one typed by hand is kept.
+ */
+export function refillReceived<L extends { ingredientId: string; received: number }>(lines: L[], before: Map<string, number>, after: Map<string, number>): L[] {
+  return lines.map((l) => {
+    const was = round6(before.get(l.ingredientId) ?? 0);
+    if (round6(l.received) !== was) return l;
+    const now = round6(after.get(l.ingredientId) ?? 0);
+    return now === l.received ? l : { ...l, received: now };
+  });
+}
+
 export interface OrderLine {
   ingredientId: string;
   name: string;

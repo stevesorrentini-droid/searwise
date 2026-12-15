@@ -15,6 +15,7 @@ import {
   uploadDates,
   uploadedLabel,
   uploadName,
+  INVOICE_DATE_FIXED_EVENT,
   UPLOADS_CHANGED_EVENT,
   type HistoryGrain,
   type UploadKind,
@@ -360,6 +361,7 @@ function InvoiceDateEditor({ upload, onSaved }: { upload: UploadRecord; onSaved:
     setError(null);
     try {
       onSaved(await setInvoiceDate(db, upload.id, day || null));
+      window.dispatchEvent(new Event(INVOICE_DATE_FIXED_EVENT));
       track('invoice_date_fixed', { cleared: day === '', earlier: upload.source !== 'upload' });
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not change the date.');

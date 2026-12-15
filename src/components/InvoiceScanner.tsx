@@ -19,14 +19,14 @@ import {
   type LineCategory,
   type SaveSummary,
 } from '@/lib/invoice';
-import { recordDeliveries } from '@/lib/inventory-db';
+import { receivedAtFor, recordDeliveries } from '@/lib/inventory-db';
 import { parseAmount } from '@/lib/parse';
 import { applyUpdates, priceRiseReport, type PriceAlertReport } from '@/lib/price-alerts';
 import { SAMPLE_BEFORE, SAMPLE_DISHES, sampleRead } from '@/lib/sample-invoice';
 import { getSupabase } from '@/lib/supabase';
 import { MAX_UPLOAD_BYTES, TOO_BIG_UPLOAD } from '@/lib/uploads';
 import { uploadBigFile } from '@/lib/upload-client';
-import { dayLabel, dayOf, fileUpload, invoiceDay, invoiceUpload } from '@/lib/upload-history';
+import { dayLabel, dayOf, fileUpload, invoiceDay, invoiceUpload, newUploadId } from '@/lib/upload-history';
 import { useAuth } from './AuthProvider';
 import SearLoader from './SearLoader';
 import { useKitchen } from './KitchenProvider';
@@ -326,18 +326,31 @@ export default function InvoiceScanner() {
     let delivered = 0;
     let deliveryError: string | null = null;
     const db = getSupabase();
+    const savedLines = ticked.filter((l) => !failed[l.id]);
+    // This invoice's id on Invoices & sales, chosen up front so its deliveries carry it: fixing the
+    // invoice's date there later moves what it brought in to that date too.
+    const uploadId = newUploadId();
+    const fileIt = !step.sample && Boolean(db && venueId) && savedLines.length > 0;
     if (!step.sample && received.length && db && venueId) {
       try {
-        delivered = await recordDeliveries(db, venueId, received, step.vendor);
+        // Received on the invoice's date, not the day it was scanned, so it lands in the right count.
+        delivered = await recordDeliveries(db, venueId, received, step.vendor, {
+          receivedAt: receivedAtFor(invoiceDay(step.invoiceDate)),
+          ...(fileIt ? { uploadId } : {}),
+        });
         track('deliveries_logged', { lines: delivered });
       } catch {
         deliveryError = "The prices are saved, but what came in couldn't be logged for your next count. Enter it as Received when you count.";
       }
     }
     // Filed under Invoices & sales: the vendor, the date on it, its lines and what it cost.
-    const savedLines = ticked.filter((l) => !failed[l.id]);
-    if (!step.sample && db && venueId && savedLines.length) {
-      void fileUpload(db, venueId, invoiceUpload({ vendor: step.vendor, invoiceDate: step.invoiceDate }, savedLines.map((l) => ({ name: l.name, quantity: l.quantity, cost: l.price }))));
+    if (fileIt && db && venueId) {
+      void fileUpload(
+        db,
+        venueId,
+        invoiceUpload({ vendor: step.vendor, invoiceDate: step.invoiceDate }, savedLines.map((l) => ({ name: l.name, quantity: l.quantity, cost: l.price }))),
+        uploadId,
+      );
     }
     if (summary.failed) {
       // Keep the lines that didn't save on screen, with why, so they can be fixed and saved again.

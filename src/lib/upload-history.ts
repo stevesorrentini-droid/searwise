@@ -284,18 +284,23 @@ export async function listUploads(db: SupabaseClient, venueId: string): Promise<
 /** Told across the page when something new is filed, so the Invoices & sales list loads again. */
 export const UPLOADS_CHANGED_EVENT = 'searwise:uploads-changed';
 
+/** Told across the page when an invoice's date is fixed: what it brought in moved with it. */
+export const INVOICE_DATE_FIXED_EVENT = 'searwise:invoice-date-fixed';
+
 /** Files one, and says so on the page. A failure never stops what was being saved. */
-export async function fileUpload(db: SupabaseClient, venueId: string, u: NewUpload): Promise<void> {
+export async function fileUpload(db: SupabaseClient, venueId: string, u: NewUpload, id?: string): Promise<void> {
   try {
-    await logUpload(db, venueId, u);
+    await logUpload(db, venueId, u, id);
     if (typeof window !== 'undefined') window.dispatchEvent(new Event(UPLOADS_CHANGED_EVENT));
   } catch (e) {
     console.error('Filing the upload failed', e);
   }
 }
 
-export async function logUpload(db: SupabaseClient, venueId: string, u: NewUpload): Promise<void> {
+/** `id`: chosen up front for an invoice, so the deliveries it brought in carry it. */
+export async function logUpload(db: SupabaseClient, venueId: string, u: NewUpload, id?: string): Promise<void> {
   const { error } = await db.from('food_upload_history').insert({
+    ...(id ? { id } : {}),
     venue_id: venueId,
     kind: u.kind,
     doc_date: u.docDate,
@@ -325,4 +330,11 @@ export async function setInvoiceDate(db: SupabaseClient, id: string, day: string
 export async function deleteUpload(db: SupabaseClient, id: string): Promise<void> {
   const { error } = await db.from('food_upload_history').delete().eq('id', id);
   if (error) throw new Error(friendlyDbError(error.message));
+}
+
+/** A fresh id for an invoice on Invoices & sales. */
+export function newUploadId(): string {
+  return typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => Math.floor(Math.random() * 16).toString(16));
 }

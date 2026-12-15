@@ -131,6 +131,14 @@ test.describe('Scan an invoice', () => {
     expect(filed).toMatchObject({ kind: 'invoice', vendor: 'US Foods', doc_date: '2026-12-08', invoice_date: '2026-12-08', venue_id: TEST_VENUE.id });
     expect(filed.lines).toHaveLength(4);
     expect(filed.total).toBeGreaterThan(0);
+    // What came in counts on the date printed on the invoice (midday), not the day it was scanned,
+    // and carries the invoice's id, so fixing its date on Invoices & sales moves it too.
+    const id = (filed as unknown as { id: string }).id;
+    expect(id).toMatch(/^[0-9a-f-]{36}$/);
+    for (const d of logged as unknown as { received_at: string; upload_id: string }[]) {
+      expect(d.upload_id).toBe(id);
+      expect(d.received_at).toBe(new Date(2026, 11, 8, 12).toISOString());
+    }
   });
 
   test('an invoice being checked survives a reload, and clears once saved or thrown away', async ({ page }) => {

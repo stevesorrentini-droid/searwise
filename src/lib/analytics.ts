@@ -28,6 +28,7 @@ type Events = {
   sales_report_applied: { dishes: number };
   sales_report_saved: { dishes: number; where: 'count' | 'next_count' };
   food_cost_compare_viewed: { grain: string; category: string };
+  inventory_dates_picked: { custom: boolean };
   uploads_opened: { uploads: number };
   uploads_view_changed: { grain: string; show: string };
   uploads_exported: { format: string };

@@ -14,7 +14,8 @@ import {
   onHand,
   orderList,
   previousCount,
-  receivedSince,
+  receivedBetween,
+  refillReceived,
   summarizeVariance,
   usageBetween,
   variance,
@@ -32,6 +33,7 @@ import SalesUpload from './SalesUpload';
 import UploadsHistory from './UploadsHistory';
 import WasteLog from './WasteLog';
 import { listWaste, wasteBetween, type WasteEntry } from '@/lib/waste';
+import { INVOICE_DATE_FIXED_EVENT, listUploads, UPLOADS_CHANGED_EVENT, type UploadRecord } from '@/lib/upload-history';
 import {
   autosaveText,
   deleteAccountDraft,
@@ -71,6 +73,23 @@ const small = inputClass.replace('w-full ', '') + ' w-full min-w-0 py-1.5';
 function today(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** The moment a count is stamped: now for today's, noon for an earlier day's. */
+function countedAtFor(date: string): string {
+  if (date === today()) return new Date().toISOString();
+  const at = new Date(`${date}T12:00:00`);
+  return Number.isNaN(at.getTime()) ? new Date().toISOString() : at.toISOString();
+}
+
+/**
+ * What invoices brought in for a count on `date`, by the dates on the invoices: after the count
+ * before it, up to that date. Nothing when there's no count before (the first count is where stock starts).
+ */
+function invoicedFor(date: string, counts: FoodCount[], deliveries: Delivery[]): Map<string, number> {
+  const at = countedAtFor(date);
+  const prev = counts.filter((c) => c.countedAt < at).sort((a, b) => b.countedAt.localeCompare(a.countedAt))[0];
+  return receivedBetween(deliveries, prev?.countedAt ?? null, at);
 }
 
 const dateText = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
@@ -287,6 +306,46 @@ function InventoryScreen() {
     };
   }, [venueId, signedIn, ingredients, wasteVersion]);
 
+  // Invoices & sales, for what was bought in a month or any dates (by the date on each invoice).
+  const [uploads, setUploads] = useState<UploadRecord[]>([]);
+  const [uploadsVersion, setUploadsVersion] = useState(0);
+  useEffect(() => {
+    const bump = () => setUploadsVersion((n) => n + 1);
+    window.addEventListener(UPLOADS_CHANGED_EVENT, bump);
+    window.addEventListener(INVOICE_DATE_FIXED_EVENT, bump);
+    return () => {
+      window.removeEventListener(UPLOADS_CHANGED_EVENT, bump);
+      window.removeEventListener(INVOICE_DATE_FIXED_EVENT, bump);
+    };
+  }, []);
+  useEffect(() => {
+    const db = getSupabase();
+    if (!db || !venueId || !signedIn) return;
+    let cancelled = false;
+    listUploads(db, venueId)
+      .then((list) => !cancelled && setUploads(list))
+      .catch(() => {
+        // The summary just shows no purchases.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [venueId, signedIn, uploadsVersion]);
+  // An invoice filed or its date fixed: what came in moves with it, so the next count's Received follows.
+  useEffect(() => {
+    const db = getSupabase();
+    if (!db || !venueId || !signedIn || uploadsVersion === 0) return;
+    let cancelled = false;
+    listDeliveries(db, venueId)
+      .then((deliveries) => !cancelled && setData((d) => (d && d.venueId === venueId ? { ...d, deliveries } : d)))
+      .catch(() => {
+        // Keep the ones already loaded.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [venueId, signedIn, uploadsVersion]);
+
   // Dishes a sales report can be matched to: saved dishes (not sub-recipes), with their price.
   const reportDishes = useMemo<ReportDish[]>(
     () =>
@@ -459,7 +518,8 @@ function InventoryScreen() {
     // Starting fresh replaces a count left in progress.
     if (waiting) discard();
     const latest = counts[0] ?? null;
-    const received = receivedSince(ready!.deliveries, latest?.savedAt ?? latest?.countedAt ?? null);
+    // Received starts with what invoices dated since the count before brought in.
+    const received = invoicedFor(today(), counts, ready!.deliveries);
     setView({
       kind: 'counting',
       lines: ingredients.map((i) => lineFor(i, received.get(i.id) ?? 0)),
@@ -494,7 +554,7 @@ function InventoryScreen() {
     const db = getSupabase();
     if (!db) return;
     // Today's count is stamped now; a count for an earlier day, at noon that day.
-    const countedAt = view.date === today() ? new Date().toISOString() : new Date(`${view.date}T12:00:00`).toISOString();
+    const countedAt = countedAtFor(view.date);
     if (Number.isNaN(Date.parse(countedAt)) || Date.parse(countedAt) > Date.now() + 60_000) {
       return setView({ ...view, error: 'Pick the day you counted (not a future day).' });
     }
@@ -561,7 +621,8 @@ function InventoryScreen() {
           </div>
         </div>
         <p className="text-sm text-muted">
-          For each item, count the full cases or packs, then how much is left in the open one. {view.hasPrevious && 'Received is what came in since your last count, from scanned invoices; fix it if anything came in another way.'}
+          For each item, count the full cases or packs, then how much is left in the open one. {view.hasPrevious &&
+            "Received is what came in between your last count and this count's date, by the dates on your invoices. Change the date and it follows; fix any that came in another way."}
         </p>
 
         <VoiceCount
@@ -645,7 +706,17 @@ function InventoryScreen() {
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <Field label="Counted on">
-            <input type="date" className={inputClass} value={view.date} max={today()} onChange={(e) => setView({ ...view, date: e.target.value })} data-testid="count-date" />
+            <input type="date" className={inputClass} value={view.date} max={today()} onChange={(e) => {
+                const date = e.target.value;
+                if (!date) return setView({ ...view, date });
+                // Received follows the invoices for the new date; anything typed by hand stays.
+                const lines = view.date
+                  ? refillReceived(view.lines, invoicedFor(view.date, counts, ready.deliveries), invoicedFor(date, counts, ready.deliveries))
+                  : view.lines;
+                setView({ ...view, date, lines });
+              }}
+              data-testid="count-date"
+            />
           </Field>
           <div className="sm:col-span-2">
             <Field label="Note (optional)">
@@ -754,7 +825,7 @@ function InventoryScreen() {
         }}
       />
 
-      <FoodCostView counts={counts} dishes={dishes} ingredients={ingredients} />
+      <FoodCostView counts={counts} dishes={dishes} ingredients={ingredients} uploads={uploads} waste={waste} />
 
       {session && venueId && (
         <section className="rounded-xl border border-line p-5">
