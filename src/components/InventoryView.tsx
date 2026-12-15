@@ -30,6 +30,8 @@ import FoodCostView from './FoodCostView';
 import SalesByPeriod from './SalesByPeriod';
 import SalesUpload from './SalesUpload';
 import UploadsHistory from './UploadsHistory';
+import WasteLog from './WasteLog';
+import { listWaste, wasteBetween, type WasteEntry } from '@/lib/waste';
 import {
   autosaveText,
   deleteAccountDraft,
@@ -81,12 +83,15 @@ function CountReport({
   venueId,
   onDelete,
   canChange = true,
+  waste = [],
 }: {
   count: FoodCount;
   counts: FoodCount[];
   venueName: string;
   venueId: string | null;
   onDelete: () => Promise<void>;
+  /** The venue's waste log: what was logged in this count's period comes out of the gap. */
+  waste?: WasteEntry[];
   /** False for Staff looking at a teammate's count: they can read it, not delete it. */
   canChange?: boolean;
 }) {
@@ -100,8 +105,10 @@ function CountReport({
   const usage = previous ? usageBetween(previous, count) : [];
   const withSales = count.sales.some((s) => s.sold > 0);
   const expected = expectedUsage(count.sales, dishes, ingredients);
-  const gaps = variance(usage, expected).filter((v) => v.used !== 0 || v.expected !== 0);
-  const summary = summarizeVariance(usage, expected);
+  const wasted = previous ? wasteBetween(waste, previous.countedAt, count.countedAt) : new Map<string, number>();
+  const gaps = variance(usage, expected, wasted).filter((v) => v.used !== 0 || v.expected !== 0 || v.wasted !== 0);
+  const summary = summarizeVariance(usage, expected, wasted);
+  const anyWaste = gaps.some((v) => v.wasted !== 0);
 
   return (
     <section aria-label={`Count of ${dateText(count.countedAt)}`} className="flex flex-col gap-5 rounded-xl border border-line bg-panel p-5" data-testid="count-report">
@@ -112,12 +119,13 @@ function CountReport({
         {count.note && <p className="text-sm text-muted">{count.note}</p>}
       </div>
 
-      <CountExport count={count} previous={previous} venueName={venueName} venueId={venueId} />
+      <CountExport count={count} previous={previous} venueName={venueName} venueId={venueId} waste={waste} />
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         <Stat label="On hand" value={formatMoney(value.total)} testId="report-value" />
         <Stat label="To order" value={order.length ? formatMoney(order.reduce((s, o) => s + o.cost, 0)) : '—'} testId="report-order-total" />
         {previous && withSales && <Stat label="Unexplained use" value={formatMoney(summary.gapValue)} testId="report-gap" />}
+        {previous && anyWaste && <Stat label="Waste logged" value={formatMoney(summary.wastedValue)} testId="report-waste" />}
       </div>
       {value.byCategory.length > 1 && (
         <p className="text-sm text-muted" data-testid="report-categories">
@@ -147,7 +155,8 @@ function CountReport({
           <h3 className="text-xs uppercase tracking-wider text-copper">Since {dateText(previous.countedAt)}</h3>
           {withSales ? (
             <p className="mt-2 text-sm text-muted" data-testid="variance-summary">
-              Used {formatMoney(summary.usedValue)}. The plates sold explain {formatMoney(summary.expectedValue)}, so{' '}
+              Used {formatMoney(summary.usedValue)}. The plates sold explain {formatMoney(summary.expectedValue)}
+              {anyWaste ? ` and the waste log ${formatMoney(summary.wastedValue)}` : ''}, so{' '}
               <span className={summary.gapValue > 0 ? 'text-bad' : 'text-good'}>{formatMoney(Math.abs(summary.gapValue))}</span>{' '}
               {summary.gapValue > 0 ? 'went out that sales don’t explain' : 'less was used than sales explain'}.
             </p>
@@ -160,6 +169,7 @@ function CountReport({
             {gaps.map((v) => (
               <li key={v.ingredientId} className="text-cream" data-testid="variance-line">
                 {v.name}: used {formatAmount(v.used, v.packSize, v.packUnit)}
+                {v.wasted ? <span data-testid="variance-waste">, wasted {formatAmount(v.wasted, v.packSize, v.packUnit)}</span> : null}
                 {withSales && (
                   <>
                     , sales explain {formatAmount(v.expected, v.packSize, v.packUnit)}
@@ -260,6 +270,23 @@ function InventoryScreen() {
     },
     [venueId],
   );
+  // The Waste log: what was logged between two counts comes out of that count's gap.
+  const [waste, setWaste] = useState<WasteEntry[]>([]);
+  const [wasteVersion, setWasteVersion] = useState(0);
+  useEffect(() => {
+    const db = getSupabase();
+    if (!db || !venueId || !signedIn) return;
+    let cancelled = false;
+    listWaste(db, venueId, ingredients)
+      .then((list) => !cancelled && setWaste(list))
+      .catch(() => {
+        // Without it the gap just includes the waste, as before.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [venueId, signedIn, ingredients, wasteVersion]);
+
   // Dishes a sales report can be matched to: saved dishes (not sub-recipes), with their price.
   const reportDishes = useMemo<ReportDish[]>(
     () =>
@@ -711,7 +738,7 @@ function InventoryScreen() {
         </p>
       )}
 
-      {openCount && <CountReport key={openCount.id} count={openCount} counts={counts} venueName={venueName} venueId={venueId} onDelete={() => remove(openCount.id)} canChange={canEdit || !openCount.userId || openCount.userId === session?.user.id} />}
+      {openCount && <CountReport key={openCount.id} count={openCount} counts={counts} venueName={venueName} venueId={venueId} onDelete={() => remove(openCount.id)} canChange={canEdit || !openCount.userId || openCount.userId === session?.user.id} waste={waste} />}
 
       <SalesByPeriod
         counts={counts}
@@ -728,6 +755,12 @@ function InventoryScreen() {
       />
 
       <FoodCostView counts={counts} dishes={dishes} ingredients={ingredients} />
+
+      {session && venueId && (
+        <section className="rounded-xl border border-line p-5">
+          <WasteLog key={venueId} userId={session.user.id} venueId={venueId} onChanged={() => setWasteVersion((n) => n + 1)} />
+        </section>
+      )}
 
       {session && venueId && (
         <section className="rounded-xl border border-line p-5">

@@ -8,6 +8,7 @@ import { reportRowsForPaste, type Report } from '@/lib/export-report';
 import type { FoodCount } from '@/lib/inventory';
 import { inventoryReport, inventoryTotals } from '@/lib/inventory-export';
 import { getSupabase } from '@/lib/supabase';
+import type { WasteEntry } from '@/lib/waste';
 import { toCsv, toTsv } from '@/lib/table-files';
 import { useAuth } from './AuthProvider';
 import { useKitchen } from './KitchenProvider';
@@ -25,11 +26,14 @@ export default function CountExport({
   previous,
   venueName,
   venueId,
+  waste = [],
 }: {
   count: FoodCount;
   previous: FoodCount | null;
   venueName: string;
   venueId: string | null;
+  /** The venue's waste log: what was logged in this count's period comes out of the gap. */
+  waste?: WasteEntry[];
 }) {
   const { session } = useAuth();
   const { ingredients, dishes } = useKitchen();
@@ -52,7 +56,7 @@ export default function CountExport({
     };
   }, [venueId, session]);
 
-  const kitchen = (): Report => inventoryReport(count, previous, ingredients, dishes, venueName);
+  const kitchen = (): Report => inventoryReport(count, previous, ingredients, dishes, venueName, waste);
 
   /** The bar's count closest to this one, from Shakewise, put with the kitchen's. */
   async function combined(): Promise<Report> {
@@ -67,7 +71,7 @@ export default function CountExport({
     }
     const body = (await res.json().catch(() => ({}))) as Partial<ReportPart> & { error?: string };
     if (!res.ok || !body.report || !body.totals) throw new Error(body.error ?? "Couldn't load the bar count from Shakewise. Try again in a minute.");
-    return combineReports({ report: body.report, totals: body.totals }, { report: kitchen(), totals: inventoryTotals(count, previous, ingredients, dishes) }, venueName);
+    return combineReports({ report: body.report, totals: body.totals }, { report: kitchen(), totals: inventoryTotals(count, previous, ingredients, dishes, waste) }, venueName);
   }
 
   async function deliver(format: Format, both: boolean) {

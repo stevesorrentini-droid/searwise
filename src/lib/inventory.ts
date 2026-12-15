@@ -265,7 +265,9 @@ export interface VarianceLine {
   packUnit: Unit;
   used: number;
   expected: number;
-  /** used − expected, in packs. Positive: more went out than plates sold explain (waste, heavy portions, comps, theft). */
+  /** Logged on the Waste log in this period (spoiled, dropped, staff meals…), in packs. */
+  wasted: number;
+  /** used − expected − wasted, in packs. Positive: more went out than plates sold and the waste log explain (heavy portions, unlogged waste, theft). */
   gap: number;
   /** gap × price per pack. */
   gapValue: number;
@@ -273,12 +275,13 @@ export interface VarianceLine {
   gapPct: number | null;
 }
 
-/** Where the money went: actual use vs what sales explain, biggest dollar gap first. */
-export function variance(usage: Usage[], expected: Map<string, number>): VarianceLine[] {
+/** Where the money went: actual use vs what sales and logged waste explain, biggest dollar gap first. */
+export function variance(usage: Usage[], expected: Map<string, number>, wasted: Map<string, number> = new Map()): VarianceLine[] {
   return usage
     .map((u) => {
       const exp = expected.get(u.ingredientId) ?? 0;
-      const gap = round6(u.used - exp);
+      const waste = wasted.get(u.ingredientId) ?? 0;
+      const gap = round6(u.used - exp - waste);
       return {
         ingredientId: u.ingredientId,
         name: u.name,
@@ -286,6 +289,7 @@ export function variance(usage: Usage[], expected: Map<string, number>): Varianc
         packUnit: u.packUnit,
         used: u.used,
         expected: exp,
+        wasted: waste,
         gap,
         gapValue: gap * u.price,
         gapPct: exp > 0 ? gap / exp : null,
@@ -297,13 +301,16 @@ export function variance(usage: Usage[], expected: Map<string, number>): Varianc
 export interface VarianceSummary {
   usedValue: number;
   expectedValue: number;
+  /** Logged waste, at the count's prices. */
+  wastedValue: number;
   gapValue: number;
 }
 
-export function summarizeVariance(usage: Usage[], expected: Map<string, number>): VarianceSummary {
+export function summarizeVariance(usage: Usage[], expected: Map<string, number>, wasted: Map<string, number> = new Map()): VarianceSummary {
   const usedValue = usage.reduce((s, u) => s + u.used * u.price, 0);
   const expectedValue = usage.reduce((s, u) => s + (expected.get(u.ingredientId) ?? 0) * u.price, 0);
-  return { usedValue, expectedValue, gapValue: usedValue - expectedValue };
+  const wastedValue = usage.reduce((s, u) => s + (wasted.get(u.ingredientId) ?? 0) * u.price, 0);
+  return { usedValue, expectedValue, wastedValue, gapValue: usedValue - expectedValue - wastedValue };
 }
 
 /** The count just before this one (by date), or null for the first. */

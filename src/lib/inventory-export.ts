@@ -9,6 +9,7 @@ import { CATEGORY_LABELS } from './ingredients';
 import { byArea, countValue, expectedUsage, lineValue, onHand, orderList, summarizeVariance, usageBetween, variance, type FoodCount } from './inventory';
 import type { Dish } from './dishes';
 import { dishPrice } from './food-cost';
+import { entriesBetween, wasteAmountText, wasteBetween, wasteReasonLabel, wasteValue, type WasteEntry } from './waste';
 import type { Ingredient } from './ingredients';
 import type { InventoryTotals } from './combined-report';
 import { col, longDate, pct, round, usd, type Report, type ReportCell, type ReportRow, type ReportSection } from './export-report';
@@ -33,7 +34,7 @@ export function exportFileName(count: FoodCount, venueName: string): string {
 
 export type { InventoryTotals };
 
-export function inventoryTotals(count: FoodCount, previous: FoodCount | null, ingredients: Ingredient[], dishes: Dish[]): InventoryTotals {
+export function inventoryTotals(count: FoodCount, previous: FoodCount | null, ingredients: Ingredient[], dishes: Dish[], waste: WasteEntry[] = []): InventoryTotals {
   const orders = orderList(count.lines, new Map(ingredients.map((i) => [i.id, i.par])));
   const withSales = count.sales.some((s) => s.sold > 0);
   const totals: InventoryTotals = {
@@ -47,7 +48,7 @@ export function inventoryTotals(count: FoodCount, previous: FoodCount | null, in
     unaccounted: null,
   };
   if (previous) {
-    const summary = summarizeVariance(usageBetween(previous, count), expectedUsage(count.sales, dishes, ingredients));
+    const summary = summarizeVariance(usageBetween(previous, count), expectedUsage(count.sales, dishes, ingredients), wasteBetween(waste, previous.countedAt, count.countedAt));
     totals.used = round(summary.usedValue, 2);
     if (withSales) {
       totals.explained = round(summary.expectedValue, 2);
@@ -58,12 +59,20 @@ export function inventoryTotals(count: FoodCount, previous: FoodCount | null, in
 }
 
 /** Everything in one count: the count by area, value, order list, and (with an earlier count) usage, variance and plates sold. */
-export function inventoryReport(count: FoodCount, previous: FoodCount | null, ingredients: Ingredient[], dishes: Dish[], venue = ''): Report {
+export function inventoryReport(
+  count: FoodCount,
+  previous: FoodCount | null,
+  ingredients: Ingredient[],
+  dishes: Dish[],
+  venue = '',
+  /** The venue's waste log; what was logged in this count's period is taken out of the gap. */
+  waste: WasteEntry[] = [],
+): Report {
   const value = countValue(count.lines);
   const parById = new Map(ingredients.map((i) => [i.id, i.par]));
   const orders = orderList(count.lines, parById);
   const orderTotal = orders.reduce((s, o) => s + o.cost, 0);
-  const totals = inventoryTotals(count, previous, ingredients, dishes);
+  const totals = inventoryTotals(count, previous, ingredients, dishes, waste);
   const priceById = new Map(count.lines.map((l) => [l.ingredientId, l.price]));
   const pack = (size: number, unit: keyof typeof UNIT_LABELS) => `${round(size, 3)} ${UNIT_LABELS[unit]}`;
 
@@ -134,12 +143,20 @@ export function inventoryReport(count: FoodCount, previous: FoodCount | null, in
     const expected = expectedUsage(count.sales, dishes, ingredients);
     const withSales = count.sales.some((s) => s.sold > 0);
     const usageById = new Map(usage.map((u) => [u.ingredientId, u]));
-    const gaps = variance(usage, expected).filter((v) => v.used !== 0 || v.expected !== 0);
+    const periodWaste = entriesBetween(waste, previous.countedAt, count.countedAt);
+    const gaps = variance(usage, expected, wasteBetween(periodWaste, previous.countedAt, count.countedAt)).filter(
+      (v) => v.used !== 0 || v.expected !== 0 || v.wasted !== 0,
+    );
+    const hasWaste = periodWaste.length > 0;
+    // Waste columns only when something was logged in the period.
+    const w = <T,>(cells: T[]): T[] => (hasWaste ? cells : []);
     const amount = (packs: number, size: number) => round(packs * size);
     sections.push({
       title: 'Usage and variance',
       note: `Since ${longDate(previous.countedAt)}. Used = last count + received − this count, in each item’s unit. ${
-        withSales ? 'A positive gap is product that went out without a sale (waste, heavy portions, comps, theft).' : 'No plates sold were entered, so all use shows as a gap.'
+        withSales
+          ? `A positive gap is product that went out without a sale${hasWaste ? ' or a logged waste' : ''} (unlogged waste, heavy portions, comps, theft).`
+          : `No plates sold were entered, so all use${hasWaste ? ' but logged waste' : ''} shows as a gap.`
       }`,
       columns: [
         col('Item', 'text', 28),
@@ -149,9 +166,11 @@ export function inventoryReport(count: FoodCount, previous: FoodCount | null, in
         col('End', 'units', 9),
         col('Used', 'units', 9),
         col('Sales explain', 'units', 12),
+        ...w([col('Waste', 'units', 8)]),
         col('Gap', 'units', 9),
         col('Used $', 'money', 11),
         col('Sales explain $', 'money', 14),
+        ...w([col('Waste $', 'money', 10)]),
         col('Gap $', 'money', 11),
         col('Gap %', 'percent', 8),
       ],
@@ -165,9 +184,11 @@ export function inventoryReport(count: FoodCount, previous: FoodCount | null, in
           amount(u.end, g.packSize),
           amount(g.used, g.packSize),
           amount(g.expected, g.packSize),
+          ...w<ReportCell>([amount(g.wasted, g.packSize)]),
           amount(g.gap, g.packSize),
           round(g.used * (priceById.get(g.ingredientId) ?? 0), 2),
           round(g.expected * (priceById.get(g.ingredientId) ?? 0), 2),
+          ...w<ReportCell>([round(g.wasted * (priceById.get(g.ingredientId) ?? 0), 2)]),
           round(g.gapValue, 2),
           g.gapPct,
         ];
@@ -181,13 +202,27 @@ export function inventoryReport(count: FoodCount, previous: FoodCount | null, in
         null,
         null,
         null,
+        ...w<ReportCell>([null]),
         round(gaps.reduce((s, g) => s + g.used * (priceById.get(g.ingredientId) ?? 0), 0), 2),
         round(gaps.reduce((s, g) => s + g.expected * (priceById.get(g.ingredientId) ?? 0), 0), 2),
+        ...w<ReportCell>([round(gaps.reduce((s, g) => s + g.wasted * (priceById.get(g.ingredientId) ?? 0), 0), 2)]),
         round(gaps.reduce((s, g) => s + g.gapValue, 0), 2),
         null,
       ],
       empty: 'Nothing was used between the two counts.',
     });
+    if (hasWaste) {
+      const ingById = new Map(ingredients.map((i) => [i.id, i]));
+      sections.push({
+        title: 'Waste log',
+        note: 'Logged on the Waste log between the two counts, at each item’s cost when logged. Taken out of the gap above.',
+        columns: [col('Date', 'text', 14), col('Item', 'text', 28), col('Amount', 'text', 14), col('Reason', 'text', 18), col('Note', 'text', 28), col('Cost $', 'money', 11)],
+        rows: [...periodWaste]
+          .sort((a, b) => a.loggedAt.localeCompare(b.loggedAt))
+          .map((e) => [longDate(e.loggedAt), e.name, wasteAmountText(e.amount, ingById.get(e.ingredientId)), wasteReasonLabel(e.reason), e.note || null, wasteValue(e)]),
+        total: ['Total', null, null, null, null, round(periodWaste.reduce((sum, e) => sum + wasteValue(e), 0), 2)],
+      });
+    }
     const dishById = new Map(dishes.map((d) => [d.id, d]));
     const sold = count.sales
       .filter((s) => s.sold > 0)
@@ -209,6 +244,7 @@ export function inventoryReport(count: FoodCount, previous: FoodCount | null, in
     });
 
     summary.push(['Used since last count', usd(totals.used ?? 0)]);
+    if (hasWaste) summary.push(['Waste logged', usd(round(periodWaste.reduce((sum, e) => sum + wasteValue(e), 0), 2))]);
     if (totals.explained !== null && totals.unaccounted !== null) {
       summary.push(
         ['Sales explain', usd(totals.explained)],
