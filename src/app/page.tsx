@@ -1,5 +1,7 @@
 import AccountBar from '@/components/AccountBar';
 import { AuthProvider } from '@/components/AuthProvider';
+import ContactButton from '@/components/ContactButton';
+import HelpAgent from '@/components/HelpAgent';
 import JoinInvite from '@/components/JoinInvite';
 import { KitchenProvider } from '@/components/KitchenProvider';
 import Logo from '@/components/Logo';
@@ -26,7 +28,10 @@ export default function Home() {
                   </p>
                 </div>
               </header>
-              <AccountBar />
+              <div className="flex flex-col items-start gap-2 lg:items-end">
+                <ContactButton place="top" />
+                <AccountBar />
+              </div>
             </div>
 
             <div>
@@ -39,9 +44,10 @@ export default function Home() {
               <a href="https://www.shakewise.app" className="inline-flex min-h-6 items-center underline hover:text-cream">
                 Shakewise
               </a>
-              .
+              . Questions or a demo for your kitchen? <ContactButton place="bottom" />
             </footer>
           </main>
+          <HelpAgent />
         </KitchenProvider>
         </PlanProvider>
       </VenueProvider>

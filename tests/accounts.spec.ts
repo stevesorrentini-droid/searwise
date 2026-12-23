@@ -17,6 +17,7 @@ test.describe('Sign in', () => {
     await page.getByTestId('sign-in-submit').click();
     await expect(page.getByTestId('sign-in-message')).toContainText('Check chef@example.com');
     expect(requested).toEqual(['chef@example.com']);
+    await expect(page.getByTestId('sign-in-spam-hint')).toContainText('mark it Not spam');
 
     await page.getByTestId('sign-in-code').fill('000000');
     await page.getByTestId('sign-in-code-submit').click();
