@@ -294,6 +294,7 @@ function InventoryScreen() {
   const [data, setData] = useState<Data | null>(null);
   const [view, setView] = useState<View>({ kind: 'home' });
   const [saving, setSaving] = useState(false);
+  const [printing, setPrinting] = useState<'idle' | 'busy' | 'failed'>('idle');
 
   const signedIn = Boolean(session);
   const [reloads, setReloads] = useState(0);
@@ -540,6 +541,22 @@ function InventoryScreen() {
         </button>
       </div>
     );
+  }
+
+  /** A blank sheet to count on paper: every ingredient by storage area, then the prep. No costs on it. */
+  async function printSheet() {
+    setPrinting('busy');
+    try {
+      const { printableCount, printableCountPdfBytes, printableFileName } = await import('@/lib/printable-count');
+      const { download } = await import('@/lib/export-files');
+      const sheet = printableCount(ingredients, countablePrep(dishes, ingredients), venueName);
+      download(new Blob([printableCountPdfBytes(sheet)], { type: 'application/pdf' }), `${printableFileName(sheet)}.pdf`);
+      track('count_sheet_printed', { items: sheet.rows });
+      setPrinting('idle');
+    } catch (e) {
+      console.error('Count sheet failed', e);
+      setPrinting('failed');
+    }
   }
 
   function start() {
@@ -869,6 +886,22 @@ function InventoryScreen() {
             Upload inventory
           </button>
           <p className="text-center text-xs text-muted sm:col-span-2 sm:text-right">Upload from Excel, CSV, Google Sheets, a PDF or a photo</p>
+          {ingredients.length > 0 && (
+            <button
+              type="button"
+              onClick={() => void printSheet()}
+              disabled={printing === 'busy'}
+              className="min-h-11 rounded-md border border-line px-4 text-sm text-cream hover:border-copper disabled:opacity-50 sm:col-span-2"
+              data-testid="count-print-sheet"
+            >
+              {printing === 'busy' ? 'Making the sheet…' : 'Print a count sheet to count on paper'}
+            </button>
+          )}
+          {printing === 'failed' && (
+            <p className="text-sm text-bad sm:col-span-2" role="alert" data-testid="count-print-error">
+              The count sheet couldn&apos;t be made. Try again.
+            </p>
+          )}
         </div>
       </section>
       {waiting && (

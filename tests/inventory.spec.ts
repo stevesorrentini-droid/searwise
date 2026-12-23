@@ -52,6 +52,20 @@ test.describe('Inventory', () => {
     await expect(page.getByTestId('inventory-signed-out')).toContainText('Counts are kept with your venue, so sign in first.');
   });
 
+  test('print a blank count sheet to count on paper: every ingredient by area, and empty Full and Open boxes', async ({ page }) => {
+    await setup(page);
+    const [file] = await Promise.all([page.waitForEvent('download'), page.getByTestId('count-print-sheet').click()]);
+    const day = await page.evaluate(() => {
+      const d = new Date();
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    });
+    expect(file.suggestedFilename()).toBe(`test-kitchen-count-sheet-${day}.pdf`);
+    const pdf = (await (await import('node:fs/promises')).readFile(await file.path())).toString('latin1');
+    expect(pdf.startsWith('%PDF')).toBe(true);
+    for (const text of [TEST_VENUE.name + ' count', CHICKEN.name, RICE.name, LEMONS.name, 'Counted by']) expect(pdf).toContain(`(${text}`);
+    expect(pdf).not.toContain(`$${CHICKEN.price}`);
+  });
+
   test('the first count: area by area, then what it is worth and what to order', async ({ page }) => {
     const { countsSent } = await setup(page);
     await page.getByTestId('count-start').click();
