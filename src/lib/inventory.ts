@@ -38,6 +38,25 @@ export interface SaleLine {
   sold: number;
 }
 
+/**
+ * A sub-recipe on a count (a sauce, stock, dressing, dough), counted like a pack: whole batches
+ * plus tenths of the open one. What was in one batch, and what it cost, is kept as it was that
+ * day, so an old count doesn't change when the recipe does.
+ */
+export interface PrepCountLine {
+  dishId: string;
+  name: string;
+  /** "32 fl oz": what one batch makes. */
+  makes: string;
+  /** What one batch cost to make that day; 0 when a line couldn't be costed. */
+  cost: number;
+  full: number;
+  /** Tenths of the open batch (0-0.9). */
+  partial: number;
+  /** The ingredients in one batch, in packs (through any sub-recipes inside it). */
+  parts: { ingredientId: string; packs: number }[];
+}
+
 export interface FoodCount {
   id: string;
   countedAt: string;
@@ -48,6 +67,8 @@ export interface FoodCount {
   note: string;
   lines: CountLine[];
   sales: SaleLine[];
+  /** Prep counted (missing on counts saved before prep could be counted). */
+  prep?: PrepCountLine[];
 }
 
 /** Six places: enough for a gram of a 50 lb sack, without float noise like 2.0500000000000003. */
@@ -75,18 +96,44 @@ export function formatAmount(packs: number, packSize: number, unit: Unit): strin
   return `${amount} ${UNIT_LABELS[unit]}`;
 }
 
-export interface CountValue {
-  total: number;
-  byCategory: { category: IngredientCategory; label: string; value: number; items: number }[];
+/** Batches on hand: 2 full + 0.5 = 2.5. */
+export function prepOnHand(p: Pick<PrepCountLine, 'full' | 'partial'>): number {
+  return round6(nonNegative(p.full) + Math.min(nonNegative(p.partial), 0.9));
 }
 
-/** What the shelves are worth, in total and by category (categories with nothing counted are left out). */
-export function countValue(lines: CountLine[]): CountValue {
+export function prepValue(p: PrepCountLine): number {
+  return prepOnHand(p) * p.cost;
+}
+
+/** The ingredients sitting in a count's prep, per ingredient, in packs. */
+export function inPrep(prep: PrepCountLine[] = []): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const p of prep) {
+    const have = prepOnHand(p);
+    if (have === 0) continue;
+    for (const part of p.parts) out.set(part.ingredientId, (out.get(part.ingredientId) ?? 0) + have * part.packs);
+  }
+  // Four places of a pack (a twentieth of an ounce of a 40 lb case): a third of a case three times is one case, not 0.999999.
+  for (const [id, packs] of out) out.set(id, Math.round(packs * 1e4) / 1e4);
+  return out;
+}
+
+export interface CountValue {
+  /** Ingredients plus prep. */
+  total: number;
+  byCategory: { category: IngredientCategory; label: string; value: number; items: number }[];
+  /** What the prep on hand is worth (0 when none was counted). */
+  prep: number;
+}
+
+/** What the shelves are worth, in total and by category (categories with nothing counted are left out), plus prep. */
+export function countValue(lines: CountLine[], prep: PrepCountLine[] = []): CountValue {
   const byCategory = CATEGORIES.map((category) => {
     const these = lines.filter((l) => l.category === category);
     return { category, label: CATEGORY_LABELS[category], value: these.reduce((s, l) => s + lineValue(l), 0), items: these.length };
   }).filter((c) => c.items > 0);
-  return { total: byCategory.reduce((s, c) => s + c.value, 0), byCategory };
+  const inPrepValue = prep.reduce((s, p) => s + prepValue(p), 0);
+  return { total: byCategory.reduce((s, c) => s + c.value, 0) + inPrepValue, byCategory, prep: inPrepValue };
 }
 
 /** A blank count line for an ingredient on the price list. */
@@ -216,23 +263,32 @@ export interface Usage {
   end: number;
   /** start + received − end, in packs. */
   used: number;
+  /** Of start and end, how much was in prep (sauces, stocks) rather than on the shelf. */
+  startInPrep: number;
+  endInPrep: number;
 }
 
 /**
  * What each ingredient actually went down by between two counts: start + received − end.
+ * What's in counted prep is still on hand: a pot of marinara made since the last count
+ * hasn't "used" its tomatoes yet.
  * Only ingredients on both counts with the same pack are compared; one added since, or whose
  * pack changed (a 40 lb case became a 10 lb one), has no like-for-like starting point.
  */
 export function usageBetween(previous: FoodCount, current: FoodCount): Usage[] {
   const before = new Map(previous.lines.map((l) => [l.ingredientId, l]));
+  const preppedBefore = inPrep(previous.prep);
+  const preppedNow = inPrep(current.prep);
   return current.lines
     .filter((l) => {
       const b = before.get(l.ingredientId);
       return b !== undefined && b.packSize === l.packSize && b.packUnit === l.packUnit;
     })
     .map((l) => {
-      const start = onHand(before.get(l.ingredientId)!);
-      const end = onHand(l);
+      const startInPrep = preppedBefore.get(l.ingredientId) ?? 0;
+      const endInPrep = preppedNow.get(l.ingredientId) ?? 0;
+      const start = round6(onHand(before.get(l.ingredientId)!) + startInPrep);
+      const end = round6(onHand(l) + endInPrep);
       const received = round6(nonNegative(l.received));
       return {
         ingredientId: l.ingredientId,
@@ -244,6 +300,8 @@ export function usageBetween(previous: FoodCount, current: FoodCount): Usage[] {
         received,
         end,
         used: round6(start + received - end),
+        startInPrep,
+        endInPrep,
       };
     })
     .sort((a, b) => a.name.localeCompare(b.name));

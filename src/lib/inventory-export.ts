@@ -6,7 +6,7 @@
  */
 import { UNIT_LABELS } from './costing';
 import { CATEGORY_LABELS } from './ingredients';
-import { byArea, countValue, expectedUsage, lineValue, onHand, orderList, summarizeVariance, usageBetween, variance, type FoodCount } from './inventory';
+import { byArea, countValue, expectedUsage, lineValue, onHand, orderList, prepOnHand, prepValue, summarizeVariance, usageBetween, variance, type FoodCount } from './inventory';
 import type { Dish } from './dishes';
 import { dishPrice } from './food-cost';
 import { entriesBetween, wasteAmountText, wasteBetween, wasteReasonLabel, wasteValue, type WasteEntry } from './waste';
@@ -40,7 +40,7 @@ export function inventoryTotals(count: FoodCount, previous: FoodCount | null, in
   const totals: InventoryTotals = {
     countedAt: count.countedAt,
     previousAt: previous?.countedAt ?? null,
-    onHand: round(countValue(count.lines).total, 2),
+    onHand: round(countValue(count.lines, count.prep).total, 2),
     toOrder: round(orders.reduce((s, o) => s + o.cost, 0), 2),
     orderItems: orders.length,
     used: null,
@@ -68,7 +68,9 @@ export function inventoryReport(
   /** The venue's waste log; what was logged in this count's period is taken out of the gap. */
   waste: WasteEntry[] = [],
 ): Report {
-  const value = countValue(count.lines);
+  const value = countValue(count.lines, count.prep);
+  const shelfValue = value.total - value.prep;
+  const prep = (count.prep ?? []).filter((p) => prepOnHand(p) > 0);
   const parById = new Map(ingredients.map((i) => [i.id, i.par]));
   const orders = orderList(count.lines, parById);
   const orderTotal = orders.reduce((s, o) => s + o.cost, 0);
@@ -111,14 +113,36 @@ export function inventoryReport(
         // Each area's own $ total, so a page of the walk-in ends with what it's worth.
         { subtotal: [`${label} total`, null, null, null, null, null, null, null, round(lines.reduce((sum, l) => sum + lineValue(l), 0), 2), null, null] },
       ]),
-      total: ['Total', null, null, null, null, null, null, null, round(value.total, 2), null, null],
+      total: ['Total', null, null, null, null, null, null, null, round(shelfValue, 2), null, null],
       empty: 'Nothing was counted.',
     },
+    ...(prep.length
+      ? [
+          {
+            title: 'Prep',
+            note: 'Sauces, stocks and other sub-recipes, in whole batches plus tenths, at what a batch costs to make.',
+            columns: [
+              col('Sub-recipe', 'text', 28),
+              col('Makes', 'text', 12),
+              col('Full', 'count', 7),
+              col('Open', 'units', 7),
+              col('On hand (batches)', 'units', 15),
+              col('Cost per batch', 'money', 13),
+              col('Value', 'money', 11),
+            ],
+            rows: prep.map((p): ReportCell[] => [p.name, p.makes || null, p.full, round(p.partial, 1), prepOnHand(p), p.cost || null, round(prepValue(p), 2)]),
+            total: ['Total', null, null, null, null, null, round(value.prep, 2)],
+          } satisfies ReportSection,
+        ]
+      : []),
     {
       title: 'Value by category',
       columns: [col('Category', 'text', 20), col('Items', 'count', 8), col('Value', 'money', 14)],
-      rows: value.byCategory.map((c) => [c.label, count.lines.filter((l) => (CATEGORY_LABELS[l.category] ?? 'Other') === c.label).length, round(c.value, 2)]),
-      total: ['Total', count.lines.length, round(value.total, 2)],
+      rows: [
+        ...value.byCategory.map((c): ReportCell[] => [c.label, count.lines.filter((l) => (CATEGORY_LABELS[l.category] ?? 'Other') === c.label).length, round(c.value, 2)]),
+        ...(prep.length ? [['Prep', prep.length, round(value.prep, 2)] as ReportCell[]] : []),
+      ],
+      total: ['Total', count.lines.length + prep.length, round(value.total, 2)],
     },
     {
       title: 'Order list',
@@ -134,6 +158,7 @@ export function inventoryReport(
     ['Count date', longDate(count.countedAt)],
     ['On hand', usd(value.total)],
     ['Items counted', String(count.lines.length)],
+    ...(prep.length ? [['Prep', `${prep.length} on hand, ${usd(value.prep)}`] as [string, string]] : []),
     ['Order list', orders.length ? `${orders.length} items, about ${usd(orderTotal)}` : 'Nothing below par'],
   ];
   if (count.note) summary.splice(1, 0, ['Note', count.note]);
@@ -153,7 +178,9 @@ export function inventoryReport(
     const amount = (packs: number, size: number) => round(packs * size);
     sections.push({
       title: 'Usage and variance',
-      note: `Since ${longDate(previous.countedAt)}. Used = last count + received − this count, in each item’s unit. ${
+      note: `Since ${longDate(previous.countedAt)}. Used = last count + received − this count, in each item’s unit${
+        usage.some((u) => u.startInPrep > 0 || u.endInPrep > 0) ? ' (what was in counted prep is in Start and End)' : ''
+      }. ${
         withSales
           ? `A positive gap is product that went out without a sale${hasWaste ? ' or a logged waste' : ''} (unlogged waste, heavy portions, comps, theft).`
           : `No plates sold were entered, so all use${hasWaste ? ' but logged waste' : ''} shows as a gap.`

@@ -1,12 +1,13 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { CountLine, FoodCount, SaleLine } from './inventory';
+import { cleanPrep } from './prep';
 
 /**
  * Saved counts and deliveries (supabase/004_food_inventory.sql). Signed in only: a count belongs
  * to a venue, like the price list it's taken from.
  */
 
-const COUNT_COLUMNS = 'id, user_id, counted_at, note, lines, sales, created_at';
+const COUNT_COLUMNS = 'id, user_id, counted_at, note, lines, sales, prep, created_at';
 
 function countFromRow(row: Record<string, unknown>): FoodCount {
   return {
@@ -17,6 +18,7 @@ function countFromRow(row: Record<string, unknown>): FoodCount {
     note: String(row.note ?? ''),
     lines: Array.isArray(row.lines) ? (row.lines as CountLine[]) : [],
     sales: Array.isArray(row.sales) ? (row.sales as SaleLine[]) : [],
+    prep: cleanPrep(row.prep),
   };
 }
 
@@ -42,7 +44,15 @@ export async function listCountsByVenue(db: SupabaseClient): Promise<Map<string,
 export async function insertCount(db: SupabaseClient, venueId: string, count: Omit<FoodCount, 'id' | 'savedAt'>): Promise<FoodCount> {
   const { data, error } = await db
     .from('food_counts')
-    .insert({ venue_id: venueId, counted_at: count.countedAt, note: count.note.slice(0, 500), lines: count.lines, sales: count.sales })
+    .insert({
+      venue_id: venueId,
+      counted_at: count.countedAt,
+      note: count.note.slice(0, 500),
+      lines: count.lines,
+      sales: count.sales,
+      // Only prep with something on hand is kept: a sub-recipe that isn't there counts as none either way.
+      prep: (count.prep ?? []).filter((p) => p.full > 0 || p.partial > 0),
+    })
     .select(COUNT_COLUMNS)
     .single();
   if (error) throw new Error(error.message);

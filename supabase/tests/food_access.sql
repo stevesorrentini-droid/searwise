@@ -44,6 +44,8 @@ alter table public.pro_codes enable row level security;
 \i supabase/006_billing.sql
 \i supabase/007_food_notes.sql
 \i supabase/007_food_notes.sql
+\i supabase/014_food_count_prep.sql
+\i supabase/014_food_count_prep.sql
 
 -- The server (service_role) logs one scan for each user
 set role service_role;
@@ -166,3 +168,15 @@ update public.food_notes set body = 'changed';
 delete from public.food_notes;
 select set_config('request.jwt.claim.sub','aaaaaaaa-0000-0000-0000-000000000001',false);
 select 'A note untouched by B (expect Order shallots)' as t, body from public.food_notes;
+
+-- Prep on counts (014): a list kept with the count; anything else: EXPECT ERROR
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub','aaaaaaaa-0000-0000-0000-000000000001',false);
+insert into public.food_counts (venue_id, note, prep) values ('aaaaaaaa-1111-0000-0000-000000000001', 'with prep', '[{"dishId":"x","name":"Marinara","makes":"1.5 gal","cost":12,"full":2,"partial":0.5,"parts":[]}]');
+select 'A count with prep (expect 1 batch line)' as t, jsonb_array_length(prep) from public.food_counts where note = 'with prep';
+select 'Counts from before have no prep (expect true)' as t, bool_and(prep = '[]'::jsonb) from public.food_counts where note <> 'with prep';
+-- Not a list: EXPECT ERROR (check)
+insert into public.food_counts (venue_id, note, prep) values ('aaaaaaaa-1111-0000-0000-000000000001', 'bad prep', '{"dishId":"x"}');
+select set_config('request.jwt.claim.sub','bbbbbbbb-0000-0000-0000-000000000002',false);
+select 'B sees A prep (expect 0)' as t, count(*) from public.food_counts where note = 'with prep';

@@ -35,7 +35,7 @@ export interface KitchenCard {
 export function kitchenCard(data: KitchenData | undefined): KitchenCard {
   const k = data ?? { ingredients: [], dishes: [], counts: [] };
   const latest = k.counts[0];
-  const lastCount = latest ? { at: latest.countedAt, value: countValue(latest.lines).total } : null;
+  const lastCount = latest ? { at: latest.countedAt, value: countValue(latest.lines, latest.prep).total } : null;
   const dishes = k.dishes.filter((d) => !isSub(d));
   const subs = k.dishes.length - dishes.length;
   const check = checkMenu(k.dishes, context(k.ingredients, k.dishes));

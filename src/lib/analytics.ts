@@ -43,7 +43,7 @@ type Events = {
   team_member_removed: { self: boolean };
   team_role_changed: { role: 'manager' | 'staff' };
   app_switch_arrived: Record<string, never>;
-  inventory_count_saved: { lines: number; with_sales: boolean };
+  inventory_count_saved: { lines: number; with_sales: boolean; prep?: number };
   deliveries_logged: { lines: number };
   invoice_saved: { added: number; updated: number; failed: number; rises: number; dishes_over: number };
   inventory_import_started: { kind: 'excel' | 'csv' | 'pdf' | 'photo' | 'google_sheets' };

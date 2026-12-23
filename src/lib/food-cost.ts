@@ -83,7 +83,7 @@ export function salesByCategory(count: Pick<FoodCount, 'sales'>, dishes: Dish[],
 /** One count period (the count before → `current`) added into a bucket. */
 function addPeriod(b: Bucket, before: FoodCount, current: FoodCount, dishes: Dish[], ingredients: Ingredient[]) {
   b.periods += 1;
-  b.closing = { at: current.countedAt, value: countValue(current.lines).total };
+  b.closing = { at: current.countedAt, value: countValue(current.lines, current.prep).total };
   const used = zero();
   const categoryOf = new Map(current.lines.map((l) => [l.ingredientId, l.category]));
   for (const u of usageBetween(before, current)) {
@@ -123,7 +123,7 @@ export function costBuckets(counts: FoodCount[], dishes: Dish[], ingredients: In
     let b = buckets.get(key);
     if (!b) {
       const before = byDate[i - 1];
-      b = emptyBucket(key, bucketLabel(key), { at: before.countedAt, value: countValue(before.lines).total });
+      b = emptyBucket(key, bucketLabel(key), { at: before.countedAt, value: countValue(before.lines, before.prep).total });
       buckets.set(key, b);
     }
     addPeriod(b, byDate[i - 1], current, dishes, ingredients);
@@ -181,12 +181,12 @@ export function rangeBucket(counts: FoodCount[], dishes: Dish[], ingredients: In
   const firstIndex = byDate.findIndex(isIn);
   const before = byDate.filter((c) => dayOfIso(c.countedAt) < range.from);
   const opener = firstIndex > 0 ? byDate[firstIndex - 1] : firstIndex === 0 ? byDate[0] : before[before.length - 1];
-  const b = emptyBucket('dates', rangeLabel(range), opener ? { at: opener.countedAt, value: countValue(opener.lines).total } : null);
+  const b = emptyBucket('dates', rangeLabel(range), opener ? { at: opener.countedAt, value: countValue(opener.lines, opener.prep).total } : null);
   for (let i = 1; i < byDate.length; i++) if (isIn(byDate[i])) addPeriod(b, byDate[i - 1], byDate[i], dishes, ingredients);
   const inside = byDate.filter(isIn);
   if (!b.closing) {
     const last = inside[inside.length - 1] ?? before[before.length - 1];
-    b.closing = last ? { at: last.countedAt, value: countValue(last.lines).total } : null;
+    b.closing = last ? { at: last.countedAt, value: countValue(last.lines, last.prep).total } : null;
   }
   return { ...b, counts: inside.length };
 }
