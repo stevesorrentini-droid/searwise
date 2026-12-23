@@ -17,6 +17,19 @@ import { parseAmount } from './parse';
  */
 export type DishKind = 'dish' | 'sub';
 
+/** Which part of the menu a dish is on. Empty means the full menu only. */
+export type Course = 'starter' | 'main' | 'side' | 'dessert';
+export const COURSES: { key: Course; label: string }[] = [
+  { key: 'starter', label: 'Starter' },
+  { key: 'main', label: 'Main' },
+  { key: 'side', label: 'Side' },
+  { key: 'dessert', label: 'Dessert' },
+];
+
+export function cleanCourse(v: unknown): Course | null {
+  return v === 'starter' || v === 'main' || v === 'side' || v === 'dessert' ? v : null;
+}
+
 export interface DishLine {
   id: string;
   name: string;
@@ -47,6 +60,9 @@ export interface Dish {
   sold?: string;
   /** Food matrix: allergens and the front-of-house description (dishes only). */
   matrix?: DishMatrix;
+  /** Menu lists: the dish's course, and whether it's a signature (dishes only). */
+  course?: Course | null;
+  signature?: boolean;
 }
 
 export const MAX_LINES = 80;
@@ -180,7 +196,7 @@ export function newId(): string {
 
 // ---------- Database ----------
 
-const COLUMNS = 'id, name, kind, lines, menu_price, target_pct, makes_qty, makes_unit, sold, matrix';
+const COLUMNS = 'id, name, kind, lines, menu_price, target_pct, makes_qty, makes_unit, sold, matrix, course, signature';
 
 function fromRow(row: Record<string, unknown>): Dish {
   return {
@@ -194,6 +210,8 @@ function fromRow(row: Record<string, unknown>): Dish {
     makesUnit: (row.makes_unit as Unit) ?? 'floz',
     sold: row.sold == null ? '' : String(row.sold),
     matrix: cleanMatrix(row.matrix),
+    ...(row.kind !== 'sub' && cleanCourse(row.course) ? { course: cleanCourse(row.course) } : {}),
+    ...(row.kind !== 'sub' && row.signature === true ? { signature: true } : {}),
   };
 }
 
@@ -215,6 +233,8 @@ export function toRow(dish: Dish, venueId: string) {
     makes_unit: sub ? dish.makesUnit ?? 'floz' : null,
     sold: !sub && sold != null && sold >= 0 ? sold : null,
     matrix: sub ? {} : cleanMatrix(dish.matrix),
+    course: sub ? null : cleanCourse(dish.course),
+    signature: !sub && dish.signature === true,
   };
 }
 

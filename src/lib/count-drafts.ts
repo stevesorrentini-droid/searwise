@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { CountLine, SaleLine } from './inventory';
+import type { CountLine, PrepCountLine, SaleLine } from './inventory';
+import { cleanPrep } from './prep';
 
 /**
  * A kitchen count in progress (autosave, ported from Shakewise): kept on this device as it's typed,
@@ -13,6 +14,8 @@ export interface CountDraft {
   note: string;
   lines: CountLine[];
   sales: SaleLine[];
+  /** Sub-recipes counted so far (missing on drafts from before prep could be counted). */
+  prep?: PrepCountLine[];
   /** There was a count before this one (so Received and plates sold apply). */
   hasPrevious: boolean;
   /** When it was last changed (ms), so this device's copy and the account's can be told apart. */
@@ -68,6 +71,7 @@ export function cleanDraft(raw: unknown): CountDraft | null {
     note: str(d.note).slice(0, 500),
     lines,
     sales,
+    ...(Array.isArray(d.prep) ? { prep: cleanPrep(d.prep) } : {}),
     hasPrevious: d.hasPrevious === true,
     ...(typeof d.changedAt === 'number' ? { changedAt: d.changedAt } : {}),
   };
@@ -75,7 +79,9 @@ export function cleanDraft(raw: unknown): CountDraft | null {
 
 /** Has anything been typed in? An untouched sheet isn't worth offering back. */
 export function draftHasWork(d: CountDraft | null): boolean {
-  return Boolean(d && (d.lines.some((l) => l.full > 0 || l.loose > 0) || d.sales.some((s) => s.sold > 0) || d.note.trim()));
+  return Boolean(
+    d && (d.lines.some((l) => l.full > 0 || l.loose > 0) || (d.prep ?? []).some((p) => p.full > 0 || p.partial > 0) || d.sales.some((s) => s.sold > 0) || d.note.trim()),
+  );
 }
 
 /** How many items have a number in them. */

@@ -14,6 +14,9 @@ type Events = {
   ingredient_saved: { category: string; is_new: boolean; signed_in: boolean };
   ingredient_deleted: { category: string };
   dish_saved: { is_new: boolean; lines: number };
+  menu_list_viewed: { list: string; dishes: number };
+  menu_course_set: { course: string };
+  menu_signature_set: { on: boolean };
   guest_items_moved: { ingredients: number; dishes: number };
   invoice_scan_started: { kind: 'pdf' | 'photo' };
   invoice_sample_opened: Record<string, never>;
@@ -43,7 +46,7 @@ type Events = {
   team_member_removed: { self: boolean };
   team_role_changed: { role: 'manager' | 'staff' };
   app_switch_arrived: Record<string, never>;
-  inventory_count_saved: { lines: number; with_sales: boolean };
+  inventory_count_saved: { lines: number; with_sales: boolean; prep?: number };
   deliveries_logged: { lines: number };
   invoice_saved: { added: number; updated: number; failed: number; rises: number; dishes_over: number };
   inventory_import_started: { kind: 'excel' | 'csv' | 'pdf' | 'photo' | 'google_sheets' };

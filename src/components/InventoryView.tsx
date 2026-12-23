@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { track } from '@/lib/analytics';
 import { formatMoney, formatPct, UNIT_LABELS } from '@/lib/costing';
 import { isSub } from '@/lib/dishes';
+import { countablePrep, formatBatches, resumePrep } from '@/lib/prep';
 import {
   byArea,
   countValue,
@@ -13,6 +14,8 @@ import {
   lineValue,
   onHand,
   orderList,
+  prepOnHand,
+  prepValue,
   previousCount,
   receivedBetween,
   refillReceived,
@@ -21,6 +24,7 @@ import {
   variance,
   type CountLine,
   type FoodCount,
+  type PrepCountLine,
   type SaleLine,
 } from '@/lib/inventory';
 import { deleteCount, insertCount, listCounts, listDeliveries, updateCountSales, type Delivery } from '@/lib/inventory-db';
@@ -65,7 +69,7 @@ type Data = { venueId: string; counts: FoodCount[]; deliveries: Delivery[]; erro
 type View =
   | { kind: 'home'; openId?: string; message?: string }
   | { kind: 'importing' }
-  | { kind: 'counting'; lines: CountLine[]; sales: SaleLine[]; note: string; date: string; hasPrevious: boolean; error?: string };
+  | { kind: 'counting'; lines: CountLine[]; prep: PrepCountLine[]; sales: SaleLine[]; note: string; date: string; hasPrevious: boolean; error?: string };
 
 const small = inputClass.replace('w-full ', '') + ' w-full min-w-0 py-1.5';
 
@@ -117,11 +121,13 @@ function CountReport({
   const { ingredients, dishes } = useKitchen();
   const [confirming, setConfirming] = useState(false);
   const [deleteError, setDeleteError] = useState('');
-  const value = countValue(count.lines);
+  const value = countValue(count.lines, count.prep);
+  const prepOnHandLines = (count.prep ?? []).filter((p) => prepOnHand(p) > 0);
   const parById = new Map(ingredients.map((i) => [i.id, i.par]));
   const order = orderList(count.lines, parById);
   const previous = previousCount(counts, count);
   const usage = previous ? usageBetween(previous, count) : [];
+  const usageById = new Map(usage.map((u) => [u.ingredientId, u]));
   const withSales = count.sales.some((s) => s.sold > 0);
   const expected = expectedUsage(count.sales, dishes, ingredients);
   const wasted = previous ? wasteBetween(waste, previous.countedAt, count.countedAt) : new Map<string, number>();
@@ -145,7 +151,20 @@ function CountReport({
         <Stat label="To order" value={order.length ? formatMoney(order.reduce((s, o) => s + o.cost, 0)) : '—'} testId="report-order-total" />
         {previous && withSales && <Stat label="Unexplained use" value={formatMoney(summary.gapValue)} testId="report-gap" />}
         {previous && anyWaste && <Stat label="Waste logged" value={formatMoney(summary.wastedValue)} testId="report-waste" />}
+        {prepOnHandLines.length > 0 && <Stat label="Prep on hand" value={formatMoney(value.prep)} testId="report-prep" />}
       </div>
+      {prepOnHandLines.length > 0 && (
+        <div>
+          <h3 className="text-xs uppercase tracking-wider text-copper">Prep</h3>
+          <ul className="mt-2 flex flex-col gap-1 text-sm">
+            {prepOnHandLines.map((p) => (
+              <li key={p.dishId} className="text-cream" data-testid="report-prep-line">
+                {p.name}: {formatBatches(prepOnHand(p))} (makes {p.makes}) · {p.cost > 0 ? formatMoney(prepValue(p)) : 'no cost yet'}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {value.byCategory.length > 1 && (
         <p className="text-sm text-muted" data-testid="report-categories">
           {value.byCategory.map((c) => `${c.label} ${formatMoney(c.value)}`).join(' · ')}
@@ -188,6 +207,15 @@ function CountReport({
             {gaps.map((v) => (
               <li key={v.ingredientId} className="text-cream" data-testid="variance-line">
                 {v.name}: used {formatAmount(v.used, v.packSize, v.packUnit)}
+                {(() => {
+                  const u = usageById.get(v.ingredientId);
+                  return u && (u.startInPrep > 0 || u.endInPrep > 0) ? (
+                    <span className="text-muted" data-testid="variance-in-prep">
+                      {' '}
+                      (in prep: {formatAmount(u.startInPrep, v.packSize, v.packUnit)} then, {formatAmount(u.endInPrep, v.packSize, v.packUnit)} now)
+                    </span>
+                  ) : null;
+                })()}
                 {v.wasted ? <span data-testid="variance-waste">, wasted {formatAmount(v.wasted, v.packSize, v.packUnit)}</span> : null}
                 {withSales && (
                   <>
@@ -409,7 +437,7 @@ function InventoryScreen() {
   // Every change to a count in progress is kept.
   useEffect(() => {
     if (view.kind !== 'counting') return;
-    const draft: CountDraft = { date: view.date, note: view.note, lines: view.lines, sales: view.sales, hasPrevious: view.hasPrevious, changedAt: Date.now() };
+    const draft: CountDraft = { date: view.date, note: view.note, lines: view.lines, prep: view.prep, sales: view.sales, hasPrevious: view.hasPrevious, changedAt: Date.now() };
     if (draftHasWork(draft)) keepDraft(draft);
   }, [view, keepDraft]);
 
@@ -523,6 +551,7 @@ function InventoryScreen() {
     setView({
       kind: 'counting',
       lines: ingredients.map((i) => lineFor(i, received.get(i.id) ?? 0)),
+      prep: countablePrep(dishes, ingredients),
       sales: latest || pending ? dishes.filter((d) => !isSub(d)).map((d) => ({ dishId: d.id, name: d.name, sold: pending?.sold[d.id] ?? 0 })) : [],
       note: '',
       date: today(),
@@ -536,6 +565,7 @@ function InventoryScreen() {
     setView({
       kind: 'counting',
       lines: resumeLines(draft, ingredients.map((i) => lineFor(i, 0))),
+      prep: resumePrep(draft.prep, countablePrep(dishes, ingredients)),
       sales: draft.sales,
       note: draft.note,
       date: draft.date,
@@ -561,8 +591,8 @@ function InventoryScreen() {
     setSaving(true);
     try {
       const sales = view.sales.filter((s) => s.sold > 0);
-      const saved = await insertCount(db, venueId, { countedAt, note: view.note.trim(), lines: view.lines, sales });
-      track('inventory_count_saved', { lines: view.lines.length, with_sales: sales.length > 0 });
+      const saved = await insertCount(db, venueId, { countedAt, note: view.note.trim(), lines: view.lines, prep: view.prep, sales });
+      track('inventory_count_saved', { lines: view.lines.length, with_sales: sales.length > 0, prep: view.prep.filter((p) => p.full > 0 || p.partial > 0).length });
       // Saved as a real count: the draft is done with, and so are sales that were waiting for it.
       discard();
       if (pending && sales.length) setPending(null);
@@ -598,7 +628,9 @@ function InventoryScreen() {
   if (view.kind === 'counting') {
     const setLine = (id: string, patch: Partial<CountLine>) =>
       setView({ ...view, lines: view.lines.map((l) => (l.ingredientId === id ? { ...l, ...patch } : l)) });
-    const total = view.lines.reduce((s, l) => s + lineValue(l), 0);
+    const setPrep = (id: string, patch: Partial<PrepCountLine>) =>
+      setView({ ...view, prep: view.prep.map((p) => (p.dishId === id ? { ...p, ...patch } : p)) });
+    const total = view.lines.reduce((s, l) => s + lineValue(l), 0) + view.prep.reduce((s, p) => s + prepValue(p), 0);
     return (
       <section
         aria-label="Count"
@@ -678,6 +710,57 @@ function InventoryScreen() {
           </div>
         ))}
 
+        {view.prep.length > 0 && (
+          <div className="flex flex-col gap-2" data-testid="count-prep">
+            <h3 className="text-xs uppercase tracking-wider text-copper">Prep</h3>
+            <p className="text-sm text-muted">
+              Sauces, stocks, dressings and other sub-recipes: whole batches, then how much of the open one is left. What&apos;s in them
+              counts as still on hand.
+            </p>
+            <ul className="flex flex-col gap-2">
+              {view.prep.map((p) => (
+                <li key={p.dishId} className="grid grid-cols-2 items-end gap-2 rounded-lg border border-line bg-panel p-3 sm:grid-cols-12" data-testid="count-prep-line" data-prep={p.name}>
+                  <div className="col-span-2 sm:col-span-5">
+                    <div className="font-medium text-cream">{p.name}</div>
+                    <div className="text-xs text-muted">
+                      Makes {p.makes} · {p.cost > 0 ? `${formatMoney(p.cost)} a batch` : 'no cost yet'}
+                    </div>
+                  </div>
+                  <div className="sm:col-span-3">
+                    <Field label="Full batches">
+                      <div className="flex">
+                        <button type="button" onClick={() => setPrep(p.dishId, { full: Math.max(0, p.full - 1) })} className="min-h-10 rounded-l-md border border-line px-3 text-cream" aria-label={`One fewer batch of ${p.name}`}>
+                          −
+                        </button>
+                        <span className="flex min-w-10 flex-1 items-center justify-center border-y border-line bg-raised tabular-nums text-cream" data-testid="count-prep-full">
+                          {p.full}
+                        </span>
+                        <button type="button" onClick={() => setPrep(p.dishId, { full: p.full + 1 })} className="min-h-10 rounded-r-md border border-line px-3 text-cream" aria-label={`One more batch of ${p.name}`} data-testid="count-prep-plus">
+                          +
+                        </button>
+                      </div>
+                    </Field>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <Field label="Open one">
+                      <select className={small} value={String(p.partial)} onChange={(e) => setPrep(p.dishId, { partial: Number(e.target.value) })} aria-label={`Open batch of ${p.name}`} data-testid="count-prep-partial">
+                        {[0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9].map((t) => (
+                          <option key={t} value={String(t)}>
+                            {t === 0 ? 'None' : `${Math.round(t * 10)}/10`}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                  </div>
+                  <div className="col-span-2 text-right text-sm tabular-nums text-cream sm:col-span-2" data-testid="count-prep-value">
+                    {formatMoney(prepValue(p))}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         {view.sales.length > 0 && (
           <div className="flex flex-col gap-2 rounded-xl border border-line bg-panel p-4">
             <h3 className="text-xs uppercase tracking-wider text-copper">Plates sold since your last count</h3>
@@ -734,7 +817,7 @@ function InventoryScreen() {
             onClick={() => {
               // Kept to pick up later (Discard on the Inventory page throws it away).
               void sync();
-              const d: CountDraft = { date: view.date, note: view.note, lines: view.lines, sales: view.sales, hasPrevious: view.hasPrevious, changedAt: Date.now() };
+              const d: CountDraft = { date: view.date, note: view.note, lines: view.lines, prep: view.prep, sales: view.sales, hasPrevious: view.hasPrevious, changedAt: Date.now() };
               setWaiting(draftHasWork(d) ? d : null);
               setView({ kind: 'home' });
             }}
@@ -851,7 +934,7 @@ function InventoryScreen() {
                   className={'min-h-11 w-full rounded-md px-3 text-left text-sm ' + (c.id === openCount?.id ? 'bg-raised text-cream' : 'text-muted hover:text-cream')}
                   data-testid="count-history-item"
                 >
-                  {dateText(c.countedAt)} · {formatMoney(countValue(c.lines).total)}
+                  {dateText(c.countedAt)} · {formatMoney(countValue(c.lines, c.prep).total)}
                   {c.note ? ` · ${c.note}` : ''}
                 </button>
               </li>
