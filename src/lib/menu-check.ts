@@ -1,11 +1,41 @@
 import { analyzeMenu, MENU_ADVICE, suggestedPrice, targetStatus, type MenuClass, type TargetStatus } from './costing';
-import { dishCost, isSub, targetOf, type CostContext, type Dish } from './dishes';
+import { cleanCourse, dishCost, isSub, targetOf, type Course, type CostContext, type Dish } from './dishes';
 import { parseAmount } from './parse';
 
 /**
  * Menu check-up: every dish on one screen, worst food cost % first, with the price that fixes
  * anything over target and, once plates sold are entered, its menu engineering group.
  */
+export type MenuList = 'full' | 'signature' | Course;
+
+export const MENU_LISTS: { key: MenuList; label: string }[] = [
+  { key: 'full', label: 'Full menu' },
+  { key: 'signature', label: 'Signature dishes' },
+  { key: 'starter', label: 'Starters' },
+  { key: 'main', label: 'Mains' },
+  { key: 'side', label: 'Sides' },
+  { key: 'dessert', label: 'Desserts' },
+];
+
+export function listLabel(list: MenuList): string {
+  return MENU_LISTS.find((m) => m.key === list)?.label ?? 'Full menu';
+}
+
+/** Is this dish on that list? Every dish is on the full menu; a signature main is on Signature and Mains. */
+export function isOnList(dish: Dish, list: MenuList): boolean {
+  if (isSub(dish)) return false;
+  if (list === 'full') return true;
+  if (list === 'signature') return dish.signature === true;
+  return cleanCourse(dish.course) === list;
+}
+
+/** How many dishes each list holds, for the tab labels. */
+export function listCounts(dishes: Dish[]): Record<MenuList, number> {
+  const out = Object.fromEntries(MENU_LISTS.map((m) => [m.key, 0])) as Record<MenuList, number>;
+  for (const d of dishes) for (const m of MENU_LISTS) if (isOnList(d, m.key)) out[m.key]++;
+  return out;
+}
+
 export interface MenuRow {
   dish: Dish;
   cost: number | null;
@@ -35,9 +65,13 @@ export interface MenuCheck {
   repriceGain: number;
 }
 
-export function checkMenu(dishes: Dish[], ctx: CostContext): MenuCheck {
+/**
+ * The check-up for one list (the full menu by default). Totals, the menu food cost % and the
+ * Stars/Dogs groups are worked out within that list, so desserts are compared with desserts.
+ */
+export function checkMenu(dishes: Dish[], ctx: CostContext, list: MenuList = 'full'): MenuCheck {
   const rows: MenuRow[] = dishes
-    .filter((d) => !isSub(d))
+    .filter((d) => isOnList(d, list))
     .map((dish) => {
       const { total, lines } = dishCost(dish.lines, ctx, [dish.id]);
       const problem = lines.find((l) => l.error)?.error ?? (total === null ? 'Add ingredients with prices.' : null);

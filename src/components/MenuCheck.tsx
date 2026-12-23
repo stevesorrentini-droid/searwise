@@ -1,8 +1,10 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { track } from '@/lib/analytics';
 import { formatMoney } from '@/lib/costing';
-import { checkMenu, type MenuRow } from '@/lib/menu-check';
+import { COURSES, cleanCourse, type Course } from '@/lib/dishes';
+import { MENU_LISTS, checkMenu, listCounts, listLabel, type MenuList, type MenuRow } from '@/lib/menu-check';
 import { parseAmount } from '@/lib/parse';
 import { useKitchen } from './KitchenProvider';
 import { ErrorText, Stat, inputClass } from './ui';
@@ -54,11 +56,78 @@ function SoldInput({ row }: { row: MenuRow }) {
   );
 }
 
+/** Which course a dish is, and whether it's a signature. Saves straight away. */
+function MenuPlace({ row }: { row: MenuRow }) {
+  const { saveDish } = useKitchen();
+  const [error, setError] = useState('');
+  const name = row.dish.name || 'Untitled dish';
+
+  async function save(patch: { course?: Course | null; signature?: boolean }) {
+    setError('');
+    try {
+      await saveDish({ ...row.dish, ...patch });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save. Try again.');
+    }
+  }
+
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted">
+      <label className="flex items-center gap-2">
+        Course
+        <select
+          className={inputClass + ' w-auto py-1 text-xs'}
+          value={cleanCourse(row.dish.course) ?? ''}
+          onChange={(e) => {
+            const course = cleanCourse(e.target.value);
+            track('menu_course_set', { course: course ?? 'none' });
+            void save({ course });
+          }}
+          aria-label={`${name}: course`}
+          data-testid="menu-course"
+        >
+          <option value="">Not set (full menu only)</option>
+          {COURSES.map((c) => (
+            <option key={c.key} value={c.key}>
+              {c.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          checked={row.dish.signature === true}
+          onChange={(e) => {
+            track('menu_signature_set', { on: e.target.checked });
+            void save({ signature: e.target.checked });
+          }}
+          aria-label={`${name}: signature dish`}
+          data-testid="menu-signature"
+        />
+        Signature dish
+      </label>
+      {error && <ErrorText>{error}</ErrorText>}
+    </div>
+  );
+}
+
+/** What to say when a list has nothing on it yet. */
+const EMPTY_LIST: Record<Exclude<MenuList, 'full'>, string> = {
+  signature: 'No signature dishes yet. Tick "Signature dish" on any dish in the full menu.',
+  starter: "No starters yet. Set a dish's course to Starter in the full menu.",
+  main: "No mains yet. Set a dish's course to Main in the full menu.",
+  side: "No sides yet. Set a dish's course to Side in the full menu.",
+  dessert: "No desserts yet. Set a dish's course to Dessert in the full menu.",
+};
+
 export default function MenuCheck() {
   const { dishes, costContext } = useKitchen();
-  const check = useMemo(() => checkMenu(dishes, costContext), [dishes, costContext]);
+  const [list, setList] = useState<MenuList>('full');
+  const check = useMemo(() => checkMenu(dishes, costContext, list), [dishes, costContext, list]);
+  const counts = useMemo(() => listCounts(dishes), [dishes]);
 
-  if (check.rows.length === 0) {
+  if (counts.full === 0) {
     return (
       <p className="rounded-xl border border-line bg-panel p-5 text-sm text-muted" data-testid="menu-empty">
         Save a dish on Plate cost and it shows up here, with its food cost % and the price that hits your target.
@@ -66,8 +135,49 @@ export default function MenuCheck() {
     );
   }
 
+  function pickList(next: MenuList) {
+    setList(next);
+    track('menu_list_viewed', { list: next, dishes: counts[next] });
+  }
+
+  const tabs = (
+    <div className="flex flex-wrap gap-2" role="tablist" aria-label="Menu lists" data-testid="menu-lists">
+      {MENU_LISTS.map((m) => {
+        const on = list === m.key;
+        return (
+          <button
+            key={m.key}
+            type="button"
+            role="tab"
+            aria-selected={on}
+            onClick={() => pickList(m.key)}
+            className={
+              'rounded-lg border px-3 py-1.5 text-sm ' +
+              (on ? 'border-copper bg-copper/15 text-cream' : 'border-line text-muted hover:text-cream')
+            }
+            data-testid={`menu-list-${m.key}`}
+          >
+            {m.label} <span className="tabular-nums text-muted">{counts[m.key]}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  if (list !== 'full' && check.rows.length === 0) {
+    return (
+      <div className="flex flex-col gap-6">
+        {tabs}
+        <p className="rounded-xl border border-line bg-panel p-5 text-sm text-muted" data-testid="menu-list-empty">
+          {EMPTY_LIST[list]}
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-6">
+      {tabs}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Stat label="Dishes" value={String(check.rows.length)} testId="menu-count" />
         <Stat label="Over target" value={String(check.over)} testId="menu-over" />
@@ -80,8 +190,9 @@ export default function MenuCheck() {
       </div>
 
       <p className="text-sm text-muted">
-        Worst food cost % first. Enter plates sold from your POS for the same period to see which dishes are Stars, Plowhorses,
-        Puzzles and Dogs.
+        {list === 'full' ? 'Every dish' : listLabel(list)}, worst food cost % first. Enter plates sold from your POS for the same
+        period to see which dishes are Stars, Plowhorses, Puzzles and Dogs{list === 'full' ? '' : ', compared within this list'}. Set
+        each dish&apos;s course and tick its signatures to split the menu into lists.
       </p>
 
       <ul className="flex flex-col gap-3" aria-label="Menu dishes">
@@ -135,6 +246,7 @@ export default function MenuCheck() {
                   <span className="font-medium text-copper">{r.group}.</span> <span className="text-muted">{r.advice}</span>
                 </p>
               )}
+              <MenuPlace row={r} />
             </li>
           );
         })}

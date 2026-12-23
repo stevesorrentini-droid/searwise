@@ -14,6 +14,9 @@ type Events = {
   ingredient_saved: { category: string; is_new: boolean; signed_in: boolean };
   ingredient_deleted: { category: string };
   dish_saved: { is_new: boolean; lines: number };
+  menu_list_viewed: { list: string; dishes: number };
+  menu_course_set: { course: string };
+  menu_signature_set: { on: boolean };
   guest_items_moved: { ingredients: number; dishes: number };
   invoice_scan_started: { kind: 'pdf' | 'photo' };
   invoice_sample_opened: Record<string, never>;

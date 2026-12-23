@@ -108,11 +108,17 @@ export default function PlateCalculator() {
     }
     // The example gets its own id the first time it's saved, so it becomes yours.
     // Plates sold are edited on the menu check-up, so keep whatever is saved there now.
-    // The same for allergens, checked on the food matrix.
+    // The same for allergens, checked on the food matrix, and the course and signature set there too.
     const latest = dishes.find((d) => d.id === dish.id);
     const toSave = isExample
       ? { ...dish, id: newId(), lines: dish.lines.map((l) => ({ ...l, id: newId() })) }
-      : { ...dish, sold: latest?.sold ?? dish.sold, matrix: latest?.matrix ?? dish.matrix };
+      : {
+          ...dish,
+          sold: latest?.sold ?? dish.sold,
+          matrix: latest?.matrix ?? dish.matrix,
+          course: latest ? latest.course : dish.course,
+          signature: latest ? latest.signature : dish.signature,
+        };
     setSaveState('saving');
     try {
       await saveDish(toSave);
