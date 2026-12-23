@@ -2,6 +2,7 @@
 
 import { useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
 import type { SignInSource } from '@/lib/analytics';
+import { SPAM_HINT } from '@/lib/inbox-hint';
 import { inAppBrowserName } from '@/lib/sign-in-link';
 import { enabledProviders, PROVIDER_LABEL, providersKey, type SignInProvider } from '@/lib/sign-in-providers';
 
@@ -209,6 +210,9 @@ export default function SignInForm({
               {codeError}
             </p>
           )}
+          <p className="text-xs text-muted" data-testid={`${testIdPrefix}-spam-hint`}>
+            {SPAM_HINT}
+          </p>
         </form>
       )}
     </div>

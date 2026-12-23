@@ -68,6 +68,8 @@ export default function TermsPage() {
         <p>
           Everything you enter or upload stays yours. You let us store and process it only to run Searwise for you. Files you
           ask Searwise to read are sent to our AI provider to read them, and aren&apos;t kept by Searwise beyond what you save.
+          Questions you type to Expo, the help assistant, go to the same provider; Expo never sees your prices, counts or files.
+          Contact messages are emailed to Steven through Shakewise, Searwise&apos;s sister app.
           We don&apos;t sell your data or share your kitchen&apos;s numbers. To delete your account and everything in it, email{' '}
           <a className="text-copper underline" href={`mailto:${CONTACT}?subject=Delete%20my%20Searwise%20account`}>
             {CONTACT}

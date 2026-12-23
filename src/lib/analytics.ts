@@ -15,6 +15,11 @@ type Events = {
   ingredient_deleted: { category: string };
   dish_saved: { is_new: boolean; lines: number };
   menu_list_viewed: { list: string; dishes: number };
+  contact_opened: { place: 'top' | 'bottom' };
+  contact_sent: { place: 'top' | 'bottom'; signed_in: boolean };
+  help_opened: { signed_in: boolean };
+  help_asked: { source: 'list' | 'ai' | 'signed_out'; topic?: string };
+  help_answered: { source: 'ai' };
   menu_course_set: { course: string };
   menu_signature_set: { on: boolean };
   guest_items_moved: { ingredients: number; dishes: number };
