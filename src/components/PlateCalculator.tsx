@@ -421,6 +421,16 @@ export default function PlateCalculator() {
             <Field label="Unit">
               <UnitSelect label="Batch unit" value={makesUnit} onChange={(u) => edit({ makesUnit: u })} testId="makes-unit" />
             </Field>
+            <Field label="Prep par (batches)" hint="Keep this many on hand. The Mise prep list says what to make.">
+              <input
+                className={inputClass}
+                inputMode="decimal"
+                placeholder="Optional"
+                value={dish.prepPar ?? ''}
+                onChange={(e) => edit({ prepPar: e.target.value.replace(/[^\d.,]/g, '').slice(0, 7) })}
+                data-testid="prep-par"
+              />
+            </Field>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="rounded-lg border border-line bg-panel px-4 py-3">

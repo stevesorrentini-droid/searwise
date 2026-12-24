@@ -56,6 +56,8 @@ export interface Dish {
   /** Sub-recipes: what one batch makes. */
   makesQty?: string;
   makesUnit?: Unit;
+  /** Sub-recipes: how many batches to keep on hand ("2.5"); blank for none. The Mise prep list makes up the gap. */
+  prepPar?: string;
   /** Menu check-up: plates sold in the period being checked. */
   sold?: string;
   /** Food matrix: allergens and the front-of-house description (dishes only). */
@@ -196,7 +198,7 @@ export function newId(): string {
 
 // ---------- Database ----------
 
-const COLUMNS = 'id, name, kind, lines, menu_price, target_pct, makes_qty, makes_unit, sold, matrix, course, signature';
+const COLUMNS = 'id, name, kind, lines, menu_price, target_pct, makes_qty, makes_unit, prep_par, sold, matrix, course, signature';
 
 function fromRow(row: Record<string, unknown>): Dish {
   return {
@@ -208,6 +210,7 @@ function fromRow(row: Record<string, unknown>): Dish {
     targetPct: row.target_pct == null ? '30' : String(Number(row.target_pct)),
     makesQty: row.makes_qty == null ? '' : String(row.makes_qty),
     makesUnit: (row.makes_unit as Unit) ?? 'floz',
+    ...(row.kind === 'sub' && row.prep_par != null && Number(row.prep_par) > 0 ? { prepPar: String(Number(row.prep_par)) } : {}),
     sold: row.sold == null ? '' : String(row.sold),
     matrix: cleanMatrix(row.matrix),
     ...(row.kind !== 'sub' && cleanCourse(row.course) ? { course: cleanCourse(row.course) } : {}),
@@ -221,6 +224,7 @@ export function toRow(dish: Dish, venueId: string) {
   const target = parseAmount(dish.targetPct);
   const makes = parseAmount(dish.makesQty ?? '');
   const sold = parseAmount(dish.sold ?? '');
+  const prepPar = parseAmount(dish.prepPar ?? '');
   return {
     id: dish.id,
     venue_id: venueId,
@@ -231,6 +235,7 @@ export function toRow(dish: Dish, venueId: string) {
     target_pct: !sub && target != null && target > 0 && target < 100 ? target : null,
     makes_qty: sub && makes != null && makes > 0 ? makes : null,
     makes_unit: sub ? dish.makesUnit ?? 'floz' : null,
+    prep_par: sub && prepPar != null && prepPar > 0 && prepPar <= 1000 ? Math.round(prepPar * 100) / 100 : null,
     sold: !sub && sold != null && sold >= 0 ? sold : null,
     matrix: sub ? {} : cleanMatrix(dish.matrix),
     course: sub ? null : cleanCourse(dish.course),
