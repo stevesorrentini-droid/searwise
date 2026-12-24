@@ -59,6 +59,7 @@ import { useAuth } from './AuthProvider';
 import CountExport from './CountExport';
 import OrderSend from './OrderSend';
 import { orderMessage } from '@/lib/order-message';
+import { lastVendors, ordersByVendor } from '@/lib/order-vendors';
 import InventoryImport from './InventoryImport';
 import { ProGate } from './Upgrade';
 import { UploadIcon } from './UploadInventoryCard';
@@ -110,8 +111,11 @@ function CountReport({
   onDelete,
   canChange = true,
   waste = [],
+  deliveries = [],
 }: {
   count: FoodCount;
+  /** Recent deliveries: who last brought each ingredient in, so the order splits by vendor. */
+  deliveries?: Delivery[];
   counts: FoodCount[];
   venueName: string;
   venueId: string | null;
@@ -128,6 +132,7 @@ function CountReport({
   const prepOnHandLines = (count.prep ?? []).filter((p) => prepOnHand(p) > 0);
   const parById = new Map(ingredients.map((i) => [i.id, i.par]));
   const order = orderList(count.lines, parById);
+  const byVendor = ordersByVendor(order, lastVendors(deliveries));
   const previous = previousCount(counts, count);
   const usage = previous ? usageBetween(previous, count) : [];
   const usageById = new Map(usage.map((u) => [u.ingredientId, u]));
@@ -176,23 +181,32 @@ function CountReport({
 
       <div>
         <h3 className="text-xs uppercase tracking-wider text-copper">Order list</h3>
-        {order.length > 0 && (
-          <div className="mt-2">
-            <OrderSend message={orderMessage(order, { venue: venueName, date: new Date(count.countedAt) })} venue={venueName} items={order.length} />
-          </div>
-        )}
         {order.length === 0 ? (
           <p className="mt-2 text-sm text-muted" data-testid="order-empty">
             Nothing is below par. Set a par on the Ingredients tab for anything you want on this list.
           </p>
         ) : (
-          <ul className="mt-2 flex flex-col gap-1 text-sm">
-            {order.map((o) => (
-              <li key={o.ingredientId} className="text-cream" data-testid="order-line">
-                {o.name}: order {o.order} × {o.packSize} {UNIT_LABELS[o.packUnit]} (have {formatAmount(o.onHand, o.packSize, o.packUnit)}, par {o.par}) · {formatMoney(o.cost)}
-              </li>
-            ))}
-          </ul>
+          byVendor.map((g) => (
+            <div key={g.vendor ?? ''} className="mt-3 flex flex-col gap-2" data-testid="order-vendor" data-vendor={g.vendor ?? ''}>
+              {(byVendor.length > 1 || g.vendor) && (
+                <h4 className="text-sm font-medium text-cream">
+                  {g.vendor ?? 'No vendor yet'}{' '}
+                  <span className="font-normal text-muted">
+                    · {g.orders.length} item{g.orders.length === 1 ? '' : 's'}
+                    {g.vendor ? '' : ' · scan their invoices to sort these by vendor'}
+                  </span>
+                </h4>
+              )}
+              <OrderSend message={orderMessage(g.orders, { venue: venueName, date: new Date(count.countedAt) })} venue={venueName} items={g.orders.length} />
+              <ul className="flex flex-col gap-1 text-sm">
+                {g.orders.map((o) => (
+                  <li key={o.ingredientId} className="text-cream" data-testid="order-line">
+                    {o.name}: order {o.order} × {o.packSize} {UNIT_LABELS[o.packUnit]} (have {formatAmount(o.onHand, o.packSize, o.packUnit)}, par {o.par}) · {formatMoney(o.cost)}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))
         )}
       </div>
 
@@ -934,7 +948,7 @@ function InventoryScreen() {
         </p>
       )}
 
-      {openCount && <CountReport key={openCount.id} count={openCount} counts={counts} venueName={venueName} venueId={venueId} onDelete={() => remove(openCount.id)} canChange={canEdit || !openCount.userId || openCount.userId === session?.user.id} waste={waste} />}
+      {openCount && <CountReport key={openCount.id} count={openCount} counts={counts} venueName={venueName} venueId={venueId} onDelete={() => remove(openCount.id)} canChange={canEdit || !openCount.userId || openCount.userId === session?.user.id} waste={waste} deliveries={ready?.deliveries} />}
 
       <SalesByPeriod
         counts={counts}

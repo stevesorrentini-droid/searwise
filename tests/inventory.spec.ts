@@ -125,6 +125,30 @@ test.describe('Inventory', () => {
     await expect(page.getByTestId('count-loose').nth(1)).toBeFocused();
   });
 
+  test('the order list splits by the vendor that last delivered each item, one message per rep', async ({ page }) => {
+    await setup(page, {
+      deliveries: [
+        { ingredient_id: CHICKEN.id, packs: 1, received_at: '2026-11-03T15:00:00Z', vendor: 'US Foods' },
+        { ingredient_id: CHICKEN.id, packs: 1, received_at: '2026-12-03T15:00:00Z', vendor: 'Sysco' },
+        { ingredient_id: RICE.id, packs: 1, received_at: '2026-12-01T15:00:00Z', vendor: 'US Foods' },
+      ],
+    });
+    await page.getByTestId('count-start').click();
+    await line(page, 'Chicken breast').getByTestId('count-full').fill('1');
+    await line(page, 'Jasmine rice').getByTestId('count-loose').fill('5');
+    await page.getByTestId('count-save').click();
+
+    const groups = page.getByTestId('order-vendor');
+    await expect(groups).toHaveCount(2);
+    await expect(groups.nth(0).locator('h4')).toHaveText('Sysco · 1 item');
+    await expect(groups.nth(0).getByTestId('order-line')).toHaveText([/^Chicken breast: order 2 × 40 lb/]);
+    await expect(groups.nth(1).locator('h4')).toHaveText('US Foods · 1 item');
+    await expect(groups.nth(1).getByTestId('order-line')).toHaveText([/^Jasmine rice: order 2 × 25 lb/]);
+    const sysco = decodeURIComponent((await groups.nth(0).getByTestId('order-email').getAttribute('href'))!);
+    expect(sysco).toContain('- Chicken breast: 2 × 40 lb');
+    expect(sysco).not.toContain('Jasmine rice');
+  });
+
   test('the next count: deliveries fill Received, and plates sold show what went missing', async ({ page }) => {
     const { countsSent } = await setup(page, {
       counts: [structuredClone(LAST_COUNT)],
