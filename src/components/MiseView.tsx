@@ -1,5 +1,6 @@
 'use client';
 
+import PrepLabels from './PrepLabels';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { track } from '@/lib/analytics';
 import { getSupabase } from '@/lib/supabase';
@@ -575,6 +576,8 @@ export default function MiseView() {
           ))}
         </ul>
       )}
+
+      <PrepLabels />
     </section>
   );
 }

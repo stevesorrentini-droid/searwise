@@ -50,6 +50,9 @@ for (const screen of SCREENS) {
         const label = (await tab.innerText()).trim();
         await tab.click();
         await expect(tab).toHaveAttribute('aria-selected', 'true');
+        // Open the folded sections so what's inside is checked too.
+        const fold = page.locator('[data-testid="prep-labels-toggle"][aria-expanded="false"]:visible');
+        if (await fold.count()) await fold.first().click();
         const problems = await phoneProblems(page);
         if (problems.length) found[label] = problems;
       }
