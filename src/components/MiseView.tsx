@@ -447,7 +447,7 @@ export default function MiseView() {
       {key === 'guest' && enabled && (
         <p className="rounded-md border border-line bg-panel px-4 py-3 text-sm text-muted" data-testid="mise-guest">
           Notes stay in this tab until you sign in.{' '}
-          <button type="button" onClick={() => openSignIn('mise')} className="text-copper underline">
+          <button type="button" onClick={() => openSignIn('mise')} className="inline-block min-h-6 py-0.5 text-copper underline">
             Sign in
           </button>{' '}
           to keep them on every device, for each venue.
