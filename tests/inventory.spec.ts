@@ -89,6 +89,18 @@ test.describe('Inventory', () => {
       'Chicken breast: order 2 × 40 lb (have 48 lb, par 3) · $259.20',
       'Jasmine rice: order 2 × 25 lb (have 5 lb, par 2) · $49.00',
     ]);
+    // Send it to a rep: Email opens the mail app with the order, by category, no prices.
+    const mail = decodeURIComponent((await page.getByTestId('order-email').getAttribute('href'))!);
+    expect(mail).toContain('- Chicken breast: 2 × 40 lb');
+    expect(mail).toContain('- Jasmine rice: 2 × 25 lb');
+    expect(mail.split('body=')[1]).not.toContain('$');
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
+    await page.getByTestId('order-copy').click();
+    const copied = await page.evaluate(() => navigator.clipboard.readText()).catch(() => null);
+    if (copied !== null) {
+      await expect(page.getByTestId('order-copy')).toHaveText('Copied');
+      expect(copied).toContain('- Chicken breast: 2 × 40 lb');
+    }
     await expect(page.getByTestId('report-first')).toBeVisible();
   });
 

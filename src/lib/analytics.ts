@@ -58,6 +58,7 @@ type Events = {
   inventory_import_read: { via: 'sheet' | 'ai'; rows: number };
   inventory_imported: { lines: number; new_items: number; matched: number };
   count_sheet_printed: { items: number };
+  order_sent: { how: 'copy' | 'share' | 'email'; items: number };
   inventory_exported: { format: 'excel' | 'pdf' | 'google_sheets'; combined?: boolean };
   voice_count_listening: { keyboard: boolean };
   voice_count_read: { lines: number; matched: number; seconds: number };

@@ -56,6 +56,8 @@ import { onOpenInventoryImport } from '@/lib/nav';
 import { getSupabase } from '@/lib/supabase';
 import { useAuth } from './AuthProvider';
 import CountExport from './CountExport';
+import OrderSend from './OrderSend';
+import { orderMessage } from '@/lib/order-message';
 import InventoryImport from './InventoryImport';
 import { ProGate } from './Upgrade';
 import { UploadIcon } from './UploadInventoryCard';
@@ -173,6 +175,11 @@ function CountReport({
 
       <div>
         <h3 className="text-xs uppercase tracking-wider text-copper">Order list</h3>
+        {order.length > 0 && (
+          <div className="mt-2">
+            <OrderSend message={orderMessage(order, { venue: venueName, date: new Date(count.countedAt) })} venue={venueName} items={order.length} />
+          </div>
+        )}
         {order.length === 0 ? (
           <p className="mt-2 text-sm text-muted" data-testid="order-empty">
             Nothing is below par. Set a par on the Ingredients tab for anything you want on this list.
