@@ -100,7 +100,7 @@ export type Sent = { method: string; url: string; body: unknown };
  */
 export async function mockTable(
   page: Page,
-  table: 'food_ingredients' | 'food_dishes' | 'food_counts' | 'food_deliveries' | 'food_notes' | 'inventory_counts' | 'food_upload_history' | 'food_waste_log',
+  table: 'food_ingredients' | 'food_dishes' | 'food_counts' | 'food_deliveries' | 'food_notes' | 'inventory_counts' | 'food_upload_history' | 'food_waste_log' | 'food_temp_logs',
   rows: Record<string, unknown>[],
 ) {
   const sent: Sent[] = [];

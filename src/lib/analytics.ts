@@ -3,7 +3,7 @@
  * Until PostHog is added to Searwise, track() does nothing; screens call it now so the events are
  * already in place when it's switched on.
  */
-export type SignInSource = 'header' | 'save_dish' | 'ingredients' | 'invoice' | 'inventory' | 'mise' | 'team_invite';
+export type SignInSource = 'header' | 'save_dish' | 'ingredients' | 'invoice' | 'inventory' | 'mise' | 'temps' | 'team_invite';
 
 type Events = {
   sign_in_opened: { from: SignInSource };
@@ -60,6 +60,8 @@ type Events = {
   count_sheet_printed: { items: number };
   order_sent: { how: 'copy' | 'share' | 'email'; items: number };
   prep_list_added: { items: number };
+  temp_logged: { kind: string; ok: boolean };
+  temp_log_downloaded: { days: number; readings: number };
   prep_labels_printed: { labels: number; items: number };
   recipe_card_downloaded: { which: 'one' | 'all'; scale: number; cards: number };
   inventory_exported: { format: 'excel' | 'pdf' | 'google_sheets'; combined?: boolean };

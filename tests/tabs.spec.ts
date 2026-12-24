@@ -8,7 +8,7 @@ for (const width of [320, 375, 412]) {
     await openApp(page);
     const list = page.getByRole('tablist', { name: 'Calculators' });
     const tabs = list.getByRole('tab');
-    await expect(tabs).toHaveCount(7);
+    await expect(tabs).toHaveCount(8);
     // The row doesn't scroll, and every tab is inside the screen.
     expect(await list.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     for (const box of await tabs.evaluateAll((els) => els.map((e) => e.getBoundingClientRect()))) {
