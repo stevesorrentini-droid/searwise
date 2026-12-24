@@ -6,6 +6,7 @@ import { dishCost, isSub, linkLine, linkSubRecipe, newId, subRecipeUnitCost, typ
 import { parseAmount } from '@/lib/parse';
 import { useAuth } from './AuthProvider';
 import PlateAllergens from './PlateAllergens';
+import RecipeCardButtons from './RecipeCardButtons';
 import { useKitchen } from './KitchenProvider';
 import { ErrorText, Field, PricePanel, UnitSelect, inputClass } from './ui';
 
@@ -448,6 +449,7 @@ export default function PlateCalculator() {
       )}
 
       {!sub && isSaved && <PlateAllergens key={dish.id} dishId={dish.id} />}
+      {isSaved && <RecipeCardButtons key={`card-${dish.id}`} dish={dishes.find((d) => d.id === dish.id) ?? dish} dishes={dishes} />}
     </div>
   );
 }
