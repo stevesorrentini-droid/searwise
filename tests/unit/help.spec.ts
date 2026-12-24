@@ -27,6 +27,8 @@ test.describe('Expo answers easy questions from its list, with no AI', () => {
     expect(answers('can I upload my old inventory spreadsheet')).toBe('upload-inventory');
     expect(answers('How do I start a count')).toBe('count');
     expect(answers('can i count by voice')).toBe('voice');
+    expect(answers('how do I count by voice?')).toBe('voice');
+    expect(answers('how does voice counting work')).toBe('voice');
     expect(answers('can I count my prep in inventory?')).toBe('count-prep');
     expect(answers('what does the gap mean on my variance')).toBe('variance');
     expect(answers('how do I add my Toast sales')).toBe('sales');
