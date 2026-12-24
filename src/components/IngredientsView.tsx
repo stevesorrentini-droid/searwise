@@ -122,7 +122,7 @@ export default function IngredientsView() {
       {mode === 'guest' && enabled && (
         <p className="rounded-lg border border-copper/40 bg-copper/10 px-4 py-3 text-sm text-cream" data-testid="guest-note">
           These stay until you close this tab.{' '}
-          <button type="button" className="underline" onClick={() => openSignIn('ingredients')}>
+          <button type="button" className="inline-block min-h-6 py-0.5 underline" onClick={() => openSignIn('ingredients')}>
             Sign in to save them
           </button>{' '}
           and use them on every device.
