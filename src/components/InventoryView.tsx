@@ -1,5 +1,6 @@
 'use client';
 
+import { enterToNext } from '@/lib/enter-next';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { track } from '@/lib/analytics';
 import { formatMoney, formatPct, UNIT_LABELS } from '@/lib/costing';
@@ -660,6 +661,7 @@ function InventoryScreen() {
         aria-label="Count"
         className="flex flex-col gap-5"
         data-testid="count-sheet"
+        onKeyDown={enterToNext}
         onBlur={(e) => {
           // Leaving one box for another saves too, so nothing waits on the Save button.
           if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) void sync();
@@ -708,18 +710,18 @@ function InventoryScreen() {
                   </div>
                   <div className="sm:col-span-2">
                     <Field label="Full packs">
-                      <DecimalInput className={small} value={l.full} onValue={(full) => setLine(l.ingredientId, { full })} label={`Full packs of ${l.name}`} testId="count-full" />
+                      <DecimalInput className={small} value={l.full} onValue={(full) => setLine(l.ingredientId, { full })} label={`Full packs of ${l.name}`} testId="count-full" enterNext="full" />
                     </Field>
                   </div>
                   <div className="sm:col-span-2">
                     <Field label={`Open (${UNIT_LABELS[l.packUnit]})`}>
-                      <DecimalInput className={small} value={l.loose} onValue={(loose) => setLine(l.ingredientId, { loose })} label={`Open pack of ${l.name}, in ${UNIT_LABELS[l.packUnit]}`} testId="count-loose" />
+                      <DecimalInput className={small} value={l.loose} onValue={(loose) => setLine(l.ingredientId, { loose })} label={`Open pack of ${l.name}, in ${UNIT_LABELS[l.packUnit]}`} testId="count-loose" enterNext="open" />
                     </Field>
                   </div>
                   {view.hasPrevious ? (
                     <div className="sm:col-span-2">
                       <Field label="Received (packs)">
-                        <DecimalInput className={small} value={l.received} onValue={(received) => setLine(l.ingredientId, { received })} label={`Packs of ${l.name} received`} testId="count-received" />
+                        <DecimalInput className={small} value={l.received} onValue={(received) => setLine(l.ingredientId, { received })} label={`Packs of ${l.name} received`} testId="count-received" enterNext="received" />
                       </Field>
                     </div>
                   ) : (

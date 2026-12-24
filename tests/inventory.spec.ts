@@ -104,6 +104,27 @@ test.describe('Inventory', () => {
     await expect(page.getByTestId('report-first')).toBeVisible();
   });
 
+  test('Enter goes down the column: full box to the next full box, and off the last one', async ({ page }) => {
+    await setup(page);
+    await page.getByTestId('count-start').click();
+    const fulls = page.getByTestId('count-full');
+    await expect(fulls).toHaveCount(3);
+    await expect(fulls.first()).toHaveAttribute('enterkeyhint', 'next');
+    await fulls.nth(0).fill('2');
+    await fulls.nth(0).press('Enter');
+    await expect(fulls.nth(1)).toBeFocused();
+    await page.keyboard.type('1');
+    await page.keyboard.press('Enter');
+    await expect(fulls.nth(2)).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(fulls.nth(2)).not.toBeFocused();
+    await expect(fulls.nth(0)).toHaveValue('2');
+    await expect(fulls.nth(1)).toHaveValue('1');
+    // The open column runs on its own.
+    await page.getByTestId('count-loose').nth(0).press('Enter');
+    await expect(page.getByTestId('count-loose').nth(1)).toBeFocused();
+  });
+
   test('the next count: deliveries fill Received, and plates sold show what went missing', async ({ page }) => {
     const { countsSent } = await setup(page, {
       counts: [structuredClone(LAST_COUNT)],
