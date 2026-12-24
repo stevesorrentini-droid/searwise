@@ -196,6 +196,7 @@ export function DecimalInput({
   testId,
   className = inputClass,
   placeholder,
+  enterNext,
 }: {
   value: number;
   onValue: (n: number) => void;
@@ -203,12 +204,16 @@ export function DecimalInput({
   testId: string;
   className?: string;
   placeholder?: string;
+  /** Enter goes to this column's box on the next line (with enterToNext on the sheet). */
+  enterNext?: string;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   return (
     <input
       className={className}
       inputMode="decimal"
+      enterKeyHint={enterNext ? 'next' : undefined}
+      data-enter-next={enterNext}
       aria-label={label}
       placeholder={placeholder}
       value={draft ?? (value === 0 ? '' : String(value))}
