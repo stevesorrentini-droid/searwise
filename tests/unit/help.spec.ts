@@ -28,6 +28,10 @@ test.describe('Expo answers easy questions from its list, with no AI', () => {
     expect(answers('How do I start a count')).toBe('count');
     expect(answers('can i count by voice')).toBe('voice');
     expect(answers('how do I count by voice?')).toBe('voice');
+    expect(answers('where do I log cooler temps?')).toBe('temps');
+    expect(answers('cooling log for the health inspector')).toBe('temps');
+    expect(answers('how do I get a prep list')).toBe('prep-list');
+    expect(answers('can I print day dots')).toBe('prep-labels');
     expect(answers('how does voice counting work')).toBe('voice');
     expect(answers('can I count my prep in inventory?')).toBe('count-prep');
     expect(answers('what does the gap mean on my variance')).toBe('variance');

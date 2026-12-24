@@ -84,6 +84,24 @@ export const FAQS: Faq[] = [
     match: [['count', 'inventory', 'stock'], ['how', 'start', 'do', 'take', 'enter']],
   },
   {
+    id: 'temps',
+    q: 'Where do I log temperatures?',
+    a: 'On the Temps tab. Pick Cooler, Freezer, Cold holding, Hot holding or Receiving, tap the unit and enter the °F. Anything out of range asks what was done about it. Cooling has its own clock: 70°F within 2 hours, 41°F within 6. Download 7 or 30 days as a PDF for the health inspector.',
+    match: [['temp', 'temps', 'temperature', 'temperatures', 'thermometer', 'cooling log', 'cooler log', 'haccp', 'inspector', 'health inspector', 'food safety']],
+  },
+  {
+    id: 'prep-list',
+    q: 'How do I get a prep list?',
+    a: 'Give each sub-recipe a Prep par (batches to keep on hand) on the Plate cost tab. The Mise tab then lists what to make: the par less what your last count found. Tap Add to to-dos to check it off through the shift.',
+    match: [['prep list', 'prep par', 'what to prep', 'what to make', 'prep pars']],
+  },
+  {
+    id: 'prep-labels',
+    q: 'Can I print prep labels?',
+    a: 'Yes. On the Mise tab, open Prep labels: what it is, how many, use within how many days, and your initials. It prints day-dot labels on Avery 5160 address labels, 30 to a sheet.',
+    match: [['label', 'labels', 'day dot', 'day dots', 'use by', 'avery']],
+  },
+  {
     id: 'voice',
     q: 'Can I count by voice?',
     a: 'Yes. On the count sheet, tap Start counting and walk the kitchen saying each item and how much, like "chicken thighs two cases, butter half a case". Tap Fill in my count, check the matches, and they go onto the sheet.',

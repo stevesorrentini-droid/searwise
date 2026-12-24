@@ -10,6 +10,7 @@ import { useKitchen } from '@/components/KitchenProvider';
 import { onOpenTab } from '@/lib/nav';
 import FoodMatrix from '@/components/FoodMatrix';
 import MiseView from '@/components/MiseView';
+import TempLog from '@/components/TempLog';
 import { useVenue } from '@/components/VenueProvider';
 
 const TABS = [
@@ -20,6 +21,7 @@ const TABS = [
   { id: 'matrix', label: 'Food matrix' },
   { id: 'inventory', label: 'Inventory' },
   { id: 'yield', label: 'Yield test' },
+  { id: 'temps', label: 'Temps' },
 ] as const;
 
 type TabId = (typeof TABS)[number]['id'];
@@ -52,8 +54,8 @@ export default function Calculator() {
           </button>
         </p>
       )}
-      {/* Phones: every tab in view at once (two rows), no sideways swiping. Wider screens: one row. */}
-      <div role="tablist" aria-label="Calculators" className="grid grid-cols-4 gap-1.5 md:flex md:gap-2 md:border-b md:border-line">
+      {/* Phones and tablets: every tab in view at once (two rows), no sideways swiping. Laptops: one row. */}
+      <div role="tablist" aria-label="Calculators" className="grid grid-cols-4 gap-1.5 lg:flex lg:gap-2 lg:border-b lg:border-line">
         {TABS.map((t) => (
           <button
             key={t.id}
@@ -64,10 +66,10 @@ export default function Calculator() {
             aria-controls={`panel-${t.id}`}
             onClick={() => setTab(t.id)}
             className={
-              'min-h-11 rounded-md border px-1 text-center text-xs font-medium leading-tight sm:text-sm md:-mb-px md:shrink-0 md:rounded-none md:border-0 md:border-b-2 md:px-4 ' +
+              'min-h-11 rounded-md border px-1 text-center text-xs font-medium leading-tight sm:text-sm lg:-mb-px lg:shrink-0 lg:rounded-none lg:border-0 lg:border-b-2 lg:px-4 ' +
               (tab === t.id
-                ? 'border-copper bg-copper/15 text-cream md:border-copper md:bg-transparent'
-                : 'border-line text-muted hover:text-cream md:border-transparent')
+                ? 'border-copper bg-copper/15 text-cream lg:border-copper lg:bg-transparent'
+                : 'border-line text-muted hover:text-cream lg:border-transparent')
             }
           >
             {t.label}
@@ -89,6 +91,8 @@ export default function Calculator() {
             <InventoryView />
           ) : t.id === 'mise' ? (
             <MiseView />
+          ) : t.id === 'temps' ? (
+            <TempLog />
           ) : (
             <YieldCalculator />
           )}
