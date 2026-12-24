@@ -75,6 +75,8 @@ export interface Delivery {
   ingredientId: string;
   packs: number;
   receivedAt: string;
+  /** Who it came from, as read off the invoice ('' when it didn't say). */
+  vendor?: string;
 }
 
 /**
@@ -85,13 +87,13 @@ export async function listDeliveries(db: SupabaseClient, venueId: string): Promi
   const since = new Date(Date.now() - 400 * 24 * 60 * 60 * 1000).toISOString();
   const { data, error } = await db
     .from('food_deliveries')
-    .select('ingredient_id, packs, received_at')
+    .select('ingredient_id, packs, received_at, vendor')
     .eq('venue_id', venueId)
     .gte('received_at', since)
     .order('received_at', { ascending: false })
     .limit(10000);
   if (error) throw new Error(error.message);
-  return (data ?? []).map((r) => ({ ingredientId: String(r.ingredient_id), packs: Number(r.packs), receivedAt: String(r.received_at) }));
+  return (data ?? []).map((r) => ({ ingredientId: String(r.ingredient_id), packs: Number(r.packs), receivedAt: String(r.received_at), vendor: r.vendor ? String(r.vendor) : '' }));
 }
 
 /**
