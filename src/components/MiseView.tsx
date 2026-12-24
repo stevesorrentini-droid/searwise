@@ -1,6 +1,7 @@
 'use client';
 
 import PrepLabels from './PrepLabels';
+import PrepList from './PrepList';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { track } from '@/lib/analytics';
 import { getSupabase } from '@/lib/supabase';
@@ -277,6 +278,20 @@ export default function MiseView() {
     });
   }
 
+  /** To-dos added from elsewhere on the tab (the prep list), newest first like saved notes. */
+  async function addTodos(texts: string[]) {
+    if (!texts.length) return;
+    if (notes.length + texts.length > MAX_NOTES) {
+      setError(`That's more than ${MAX_NOTES} notes. Clear the done ones first.`);
+      return;
+    }
+    const now = Date.now();
+    const fresh: Note[] = texts.map((text, i) => ({ id: crypto.randomUUID(), text, kind: 'todo', done: false, createdAt: new Date(now + (texts.length - i)).toISOString() }));
+    await change([...fresh, ...notes], async () => {
+      await insertNotes(getSupabase()!, key, fresh);
+    });
+  }
+
   function patch(id: string, p: Partial<Pick<Note, 'text' | 'kind' | 'done'>>) {
     return change(
       notes.map((n) => (n.id === id ? { ...n, ...p } : n)),
@@ -444,6 +459,8 @@ export default function MiseView() {
           </span>
         </div>
       </div>
+
+      <PrepList venueId={venueId} onAdd={addTodos} todos={notes.filter((n) => n.kind === 'todo' && !n.done).map((n) => n.text)} />
 
       {key === 'guest' && enabled && (
         <p className="rounded-md border border-line bg-panel px-4 py-3 text-sm text-muted" data-testid="mise-guest">

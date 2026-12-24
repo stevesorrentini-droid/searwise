@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { CountLine, FoodCount, SaleLine } from './inventory';
+import type { CountLine, FoodCount, PrepCountLine, SaleLine } from './inventory';
 import { cleanPrep } from './prep';
 
 /**
@@ -27,6 +27,14 @@ export async function listCounts(db: SupabaseClient, venueId: string): Promise<F
   const { data, error } = await db.from('food_counts').select(COUNT_COLUMNS).eq('venue_id', venueId).order('counted_at', { ascending: false }).limit(100);
   if (error) throw new Error(error.message);
   return (data ?? []).map(countFromRow);
+}
+
+/** The newest count's prep, for the Mise prep list; null with no count yet. */
+export async function latestPrep(db: SupabaseClient, venueId: string): Promise<{ countedAt: string; prep: PrepCountLine[] } | null> {
+  const { data, error } = await db.from('food_counts').select('counted_at, prep').eq('venue_id', venueId).order('counted_at', { ascending: false }).limit(1);
+  if (error) throw new Error(error.message);
+  const row = data?.[0];
+  return row ? { countedAt: String(row.counted_at), prep: cleanPrep(row.prep) } : null;
 }
 
 /** Every venue's counts at once, newest first (every venue you're in), for The Pass. */

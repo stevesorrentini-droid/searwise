@@ -59,6 +59,7 @@ type Events = {
   inventory_imported: { lines: number; new_items: number; matched: number };
   count_sheet_printed: { items: number };
   order_sent: { how: 'copy' | 'share' | 'email'; items: number };
+  prep_list_added: { items: number };
   prep_labels_printed: { labels: number; items: number };
   recipe_card_downloaded: { which: 'one' | 'all'; scale: number; cards: number };
   inventory_exported: { format: 'excel' | 'pdf' | 'google_sheets'; combined?: boolean };

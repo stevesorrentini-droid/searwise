@@ -7,7 +7,7 @@
 import { UNIT_LABELS } from './costing';
 import { context, dishCost, isSub, type Dish } from './dishes';
 import type { Ingredient } from './ingredients';
-import { expectedUsage, type PrepCountLine } from './inventory';
+import { expectedUsage, prepOnHand, type PrepCountLine } from './inventory';
 import { parseAmount } from './parse';
 
 const cents = (n: number) => Math.round(n * 100) / 100;
@@ -85,3 +85,36 @@ export function formatBatches(n: number): string {
   const shown = Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100);
   return `${shown} batch${Math.abs(n) === 1 ? '' : 'es'}`;
 }
+
+export interface PrepToMake {
+  dishId: string;
+  name: string;
+  par: number;
+  /** On hand at the last count; null when there's no count yet. */
+  have: number | null;
+  /** Batches to make, rounded up to the half batch. */
+  make: number;
+}
+
+/**
+ * The prep list: every sub-recipe with a par, less what the last count found, rounded up to the
+ * half batch. A sub-recipe not on the last count had none (counts keep only what's on hand). With no
+ * count yet, the whole par is to make. A to Z; only what needs making.
+ */
+export function prepList(dishes: Dish[], lastCount: PrepCountLine[] | null): PrepToMake[] {
+  const onHand = new Map((lastCount ?? []).map((p) => [p.dishId, prepOnHand(p)]));
+  return dishes
+    .filter(isSub)
+    .flatMap((d): PrepToMake[] => {
+      const par = parseAmount(d.prepPar ?? '');
+      if (par === null || par <= 0) return [];
+      const have = lastCount ? (onHand.get(d.id) ?? 0) : null;
+      const gap = Math.round((par - (have ?? 0)) * 100) / 100;
+      const make = Math.ceil(gap * 2) / 2;
+      return make > 0 ? [{ dishId: d.id, name: d.name.trim() || 'Untitled sub-recipe', par, have, make }] : [];
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** "Make 2 batches Marinara" for the Mise to-dos. */
+export const prepTodo = (p: Pick<PrepToMake, 'name' | 'make'>) => `Make ${formatBatches(p.make)} ${p.name}`;
