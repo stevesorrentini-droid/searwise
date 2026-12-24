@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
+import CostBar from './CostBar';
 import {
   ALL_UNITS,
   CostingError,
@@ -142,9 +143,23 @@ export function PricePanel({
     cost !== null && targetOk && priceOk
       ? tryCost(() => priceCheck(cost, targetPct! / 100, price ?? undefined)).value
       : null;
+  const panel = useRef<HTMLElement>(null);
 
   return (
-    <section aria-label="Price check" className="flex flex-col gap-4 rounded-xl border border-line bg-panel/60 p-5">
+    <section ref={panel} aria-label="Price check" className="flex scroll-mt-4 flex-col gap-4 rounded-xl border border-line bg-panel/60 p-5">
+      <CostBar
+        panel={panel}
+        items={[
+          { label: 'Plate cost', value: cost === null ? '—' : formatMoney(cost), testId: 'cost-bar-cost' },
+          {
+            label: 'Food cost',
+            value: check?.pct != null ? formatPct(check.pct) : 'No price',
+            testId: 'cost-bar-pct',
+            tone: check?.status ? (check.status === 'On target' ? 'good' : 'bad') : undefined,
+          },
+          { label: 'Suggested', value: check ? formatMoney(check.suggested) : '—', testId: 'cost-bar-suggested' },
+        ]}
+      />
       <div className="grid grid-cols-2 gap-4">
         <Field label="Target food cost %" hint="Most kitchens aim for 28–35%.">
           <input
