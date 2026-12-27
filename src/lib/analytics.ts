@@ -60,6 +60,9 @@ type Events = {
   count_sheet_printed: { items: number };
   order_sent: { how: 'copy' | 'share' | 'email'; items: number };
   prep_list_added: { items: number };
+  install_opened: { how: 'prompt' | 'ios_steps' | 'steps' };
+  install_choice: { outcome: 'accepted' | 'dismissed' };
+  app_installed: Record<string, never>;
   today_opened: { item: string; tab: string };
   temp_logged: { kind: string; ok: boolean };
   temp_log_downloaded: { days: number; readings: number };

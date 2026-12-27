@@ -3,6 +3,7 @@ import AccountBar from '@/components/AccountBar';
 import { AuthProvider } from '@/components/AuthProvider';
 import ContactButton from '@/components/ContactButton';
 import HelpAgent from '@/components/HelpAgent';
+import InstallButton from '@/components/InstallButton';
 import JoinInvite from '@/components/JoinInvite';
 import { KitchenProvider } from '@/components/KitchenProvider';
 import Logo from '@/components/Logo';
@@ -63,6 +64,8 @@ export default function Home() {
               <Link href="/terms" className="inline-flex min-h-6 items-center underline hover:text-cream" data-testid="terms-link">
                 Terms
               </Link>
+              {' · '}
+              <InstallButton app="Searwise" />
               <p className="mt-3 max-w-3xl leading-relaxed" data-testid="about-searwise">
                 Searwise is a free food cost calculator and kitchen inventory app for restaurants and chefs: plate and recipe costing,
                 sub-recipes and batch costing, yield tests, menu pricing to your target food cost %, kitchen inventory counts by voice, invoice
