@@ -29,6 +29,13 @@ export async function listCounts(db: SupabaseClient, venueId: string): Promise<F
   return (data ?? []).map(countFromRow);
 }
 
+/** The venue's newest count, or null with none yet (for Today). */
+export async function latestCount(db: SupabaseClient, venueId: string): Promise<FoodCount | null> {
+  const { data, error } = await db.from('food_counts').select(COUNT_COLUMNS).eq('venue_id', venueId).order('counted_at', { ascending: false }).limit(1);
+  if (error) throw new Error(error.message);
+  return data?.[0] ? countFromRow(data[0]) : null;
+}
+
 /** The newest count's prep, for the Mise prep list; null with no count yet. */
 export async function latestPrep(db: SupabaseClient, venueId: string): Promise<{ countedAt: string; prep: PrepCountLine[] } | null> {
   const { data, error } = await db.from('food_counts').select('counted_at, prep').eq('venue_id', venueId).order('counted_at', { ascending: false }).limit(1);
