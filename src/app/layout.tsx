@@ -22,6 +22,8 @@ export const metadata: Metadata = {
     'Free food cost and plate cost calculator for restaurants: cost every dish and recipe, test yields, count kitchen inventory, scan invoices, log temps and price your menu to your target food cost %.',
   keywords: ['food cost calculator', 'plate cost calculator', 'recipe costing', 'kitchen inventory app', 'menu pricing', 'restaurant food cost', 'yield test'],
   applicationName: 'Searwise',
+  // On the home screen (iPhone): opens full screen, with its own name under the icon.
+  appleWebApp: { capable: true, title: 'Searwise', statusBarStyle: 'black-translucent' },
   // The preview card wherever the link is shared; the picture is opengraph-image.png.
   openGraph: {
     type: 'website',

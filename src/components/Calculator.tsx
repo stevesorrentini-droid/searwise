@@ -27,6 +27,8 @@ const TABS = [
 
 type TabId = (typeof TABS)[number]['id'];
 
+const LAST_TAB_KEY = 'searwise:last-tab';
+
 export default function Calculator() {
   const [tab, setTab] = useState<TabId>('plate');
   const { notice, dismissNotice, canEdit } = useKitchen();
@@ -37,6 +39,24 @@ export default function Calculator() {
   useEffect(() => setHydrated(true), []);
   // A button on one tab that opens another ("Upload inventory", "Open the food matrix").
   useEffect(() => onOpenTab((t) => setTab(t)), []);
+  // Opens where you left off (on the home screen especially, it should feel like the app you closed).
+  useEffect(() => {
+    try {
+      const last = window.localStorage.getItem(LAST_TAB_KEY);
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- the saved tab is only readable after hydration
+      if (last && TABS.some((t) => t.id === last)) setTab(last as TabId);
+    } catch {
+      // Storage off: start on Plate cost.
+    }
+  }, []);
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(LAST_TAB_KEY, tab);
+    } catch {
+      // Fine without it.
+    }
+  }, [tab, hydrated]);
 
   return (
     <div className="flex flex-col gap-6" data-hydrated={hydrated ? 'true' : 'false'}>
