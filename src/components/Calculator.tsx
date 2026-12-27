@@ -13,6 +13,7 @@ import MiseView from '@/components/MiseView';
 import TempLog from '@/components/TempLog';
 import TodayCard from '@/components/TodayCard';
 import SearchBox from '@/components/SearchBox';
+import HandoffCard from '@/components/HandoffCard';
 import { useVenue } from '@/components/VenueProvider';
 
 const TABS = [
@@ -76,6 +77,7 @@ export default function Calculator() {
           </button>
         </p>
       )}
+      <HandoffCard />
       <TodayCard />
       <SearchBox />
       {/* Phones and tablets: every tab in view at once (two rows), no sideways swiping. Laptops: one row. */}
