@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import AccountBar from '@/components/AccountBar';
 import { AuthProvider } from '@/components/AuthProvider';
 import ContactButton from '@/components/ContactButton';
@@ -8,6 +9,19 @@ import Logo from '@/components/Logo';
 import { PlanProvider } from '@/components/PlanProvider';
 import { VenueProvider } from '@/components/VenueProvider';
 import Workspace from '@/components/Workspace';
+
+/** Tells Google what Searwise is: a free web app for kitchens (schema.org, for search results). */
+const STRUCTURED_DATA = {
+  '@context': 'https://schema.org',
+  '@type': 'WebApplication',
+  name: 'Searwise',
+  url: 'https://www.searwise.app/',
+  description:
+    'Free food cost and plate cost calculator and kitchen inventory app: recipe costing, yield tests, inventory counts, invoice scanning, temperature logs and menu pricing to your target food cost.',
+  applicationCategory: 'BusinessApplication',
+  operatingSystem: 'Any (web browser)',
+  offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+};
 
 export default function Home() {
   return (
@@ -45,7 +59,18 @@ export default function Home() {
                 Shakewise
               </a>
               . Questions or a demo for your kitchen? <ContactButton place="bottom" />
+              {' · '}
+              <Link href="/terms" className="inline-flex min-h-6 items-center underline hover:text-cream" data-testid="terms-link">
+                Terms
+              </Link>
+              <p className="mt-3 max-w-3xl leading-relaxed" data-testid="about-searwise">
+                Searwise is a free food cost calculator and kitchen inventory app for restaurants and chefs: plate and recipe costing,
+                sub-recipes and batch costing, yield tests, menu pricing to your target food cost %, kitchen inventory counts by voice, invoice
+                scanning, par levels and order lists, allergen matrix, prep lists and labels, and temperature logs. For the bar, its sister
+                app Shakewise is a free pour cost calculator.
+              </p>
             </footer>
+            <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(STRUCTURED_DATA) }} />
           </main>
           <HelpAgent />
         </KitchenProvider>

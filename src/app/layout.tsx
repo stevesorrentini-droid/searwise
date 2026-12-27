@@ -17,16 +17,21 @@ const cormorant = Cormorant_Garamond({
 export const metadata: Metadata = {
   metadataBase: new URL('https://www.searwise.app'),
   alternates: { canonical: '/' },
-  title: 'Searwise · Know what every plate costs',
+  title: 'Searwise · Free food cost calculator and kitchen inventory app',
   description:
-    'Free plate costing calculator for kitchens. Cost any dish, test your yields, and get the menu price that hits your food cost target.',
+    'Free food cost and plate cost calculator for restaurants: cost every dish and recipe, test yields, count kitchen inventory, scan invoices, log temps and price your menu to your target food cost %.',
+  keywords: ['food cost calculator', 'plate cost calculator', 'recipe costing', 'kitchen inventory app', 'menu pricing', 'restaurant food cost', 'yield test'],
+  applicationName: 'Searwise',
+  // The preview card wherever the link is shared; the picture is opengraph-image.png.
   openGraph: {
     type: 'website',
     siteName: 'Searwise',
     url: '/',
-    title: 'Searwise · Know what every plate costs',
-    description: 'Free plate costing calculator. Cost any dish, test your yields, and price to your target food cost %.',
+    title: 'Searwise · Free food cost calculator and kitchen inventory app',
+    description: 'Cost any plate, see your food cost %, count your kitchen, and get the menu price that hits your target.',
   },
+  // Google Search Console's ownership check: the code from its "HTML tag" option, set as an environment variable in Vercel.
+  ...(process.env.GOOGLE_SITE_VERIFICATION ? { verification: { google: process.env.GOOGLE_SITE_VERIFICATION } } : {}),
   twitter: { card: 'summary_large_image' },
 };
 
