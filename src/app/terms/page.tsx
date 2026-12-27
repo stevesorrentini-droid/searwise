@@ -6,6 +6,8 @@ export const metadata: Metadata = {
   title: 'Terms · Searwise',
   description: 'The terms for using Searwise: the free costing tools, Searwise Pro, billing, cancelling and your data.',
   alternates: { canonical: '/terms' },
+  // Its own title and address when shared; the picture is the site's (a page's own openGraph replaces the inherited one).
+  openGraph: { type: 'website', siteName: 'Searwise', url: '/terms', title: 'Terms · Searwise', images: [{ url: '/opengraph-image.png', width: 1200, height: 627 }] },
 };
 
 /** Who runs Searwise, and where to write. Steven runs it as a sole proprietor, as he does Shakewise. */

@@ -1,0 +1,59 @@
+import { test, expect } from '@playwright/test';
+
+/**
+ * Getting found on Google: searwise.app redirects to www.searwise.app, so each page names its www
+ * address, the sitemap lists only those, and robots.txt points to it. The title, description and
+ * structured data say what Searwise is in the words people search.
+ */
+test.describe('Search engines', () => {
+  test('each page names its www address as the one to index', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://www.searwise.app');
+    await page.goto('/terms');
+    await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://www.searwise.app/terms');
+  });
+
+  test('the sitemap lists the pages at their www address, and robots.txt points to it', async ({ request }) => {
+    const sitemap = await (await request.get('/sitemap.xml')).text();
+    expect(sitemap).toContain('<loc>https://www.searwise.app/</loc>');
+    expect(sitemap).toContain('<loc>https://www.searwise.app/terms</loc>');
+    expect(sitemap).not.toContain('://searwise.app');
+    const robots = await (await request.get('/robots.txt')).text();
+    expect(robots).toContain('Sitemap: https://www.searwise.app/sitemap.xml');
+    expect(robots).toContain('Disallow: /api/');
+  });
+
+  test('the title and description say what people search for; structured data says it is a free web app', async ({ page }) => {
+    await page.goto('/');
+    await expect(page).toHaveTitle('Searwise · Free food cost calculator and kitchen inventory app');
+    await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', /food cost and plate cost calculator/);
+    const data = JSON.parse((await page.locator('script[type="application/ld+json"]').textContent())!);
+    expect(data).toMatchObject({ '@type': 'WebApplication', name: 'Searwise', url: 'https://www.searwise.app/', offers: { price: '0' } });
+    await expect(page.getByTestId('about-searwise')).toContainText('free food cost calculator and kitchen inventory app');
+    await expect(page.getByTestId('terms-link')).toHaveAttribute('href', '/terms');
+    await expect(page.locator('meta[name="google-site-verification"]')).toHaveCount(0);
+  });
+});
+
+test.describe('Link previews', () => {
+  test('a shared link shows a title, a description and a 1200×627 picture', async ({ page, request }) => {
+    await page.goto('/');
+    const meta = (p: string) => page.locator(`meta[property="${p}"]`).first();
+    await expect(meta('og:title')).toHaveAttribute('content', 'Searwise · Free food cost calculator and kitchen inventory app');
+    await expect(meta('og:url')).toHaveAttribute('content', 'https://www.searwise.app');
+    await expect(meta('og:image:width')).toHaveAttribute('content', '1200');
+    await expect(meta('og:image:height')).toHaveAttribute('content', '627');
+    await expect(page.locator('meta[name="twitter:card"]')).toHaveAttribute('content', 'summary_large_image');
+    const image = new URL((await meta('og:image').getAttribute('content'))!);
+    const res = await request.get(image.pathname + image.search);
+    expect(res.status()).toBe(200);
+    expect(res.headers()['content-type']).toBe('image/png');
+  });
+
+  test('the terms page shares as itself, with the same picture', async ({ page }) => {
+    await page.goto('/terms');
+    await expect(page.locator('meta[property="og:title"]')).toHaveAttribute('content', 'Terms · Searwise');
+    await expect(page.locator('meta[property="og:url"]')).toHaveAttribute('content', 'https://www.searwise.app/terms');
+    await expect(page.locator('meta[property="og:image"]').first()).toHaveAttribute('content', /opengraph-image/);
+  });
+});
