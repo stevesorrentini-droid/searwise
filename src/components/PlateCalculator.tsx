@@ -1,8 +1,9 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 import { formatMoney, UNIT_LABELS, type Unit } from '@/lib/costing';
 import { dishCost, isSub, linkLine, linkSubRecipe, newId, subRecipeUnitCost, type Dish, type DishKind, type DishLine } from '@/lib/dishes';
+import { onOpenDish } from '@/lib/nav';
 import { parseAmount } from '@/lib/parse';
 import { useAuth } from './AuthProvider';
 import PlateAllergens from './PlateAllergens';
@@ -82,6 +83,10 @@ export default function PlateCalculator() {
     setSaveState('idle');
     setSaveError('');
   }
+
+  // Search opens a saved dish here.
+  const onSearchOpen = useEffectEvent((id: string) => openDish(id));
+  useEffect(() => onOpenDish((id) => onSearchOpen(id)), []);
 
   function pick(line: DishLine, value: string) {
     if (value.startsWith('i:')) {

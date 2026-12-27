@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { formatMoney, formatPct, UNIT_LABELS, type Unit } from '@/lib/costing';
 import {
   AREA_LABELS,
@@ -16,6 +16,7 @@ import {
   type IngredientInput,
   type StorageArea,
 } from '@/lib/ingredients';
+import { onFocusIngredient } from '@/lib/nav';
 import { parseAmount } from '@/lib/parse';
 import { useAuth } from './AuthProvider';
 import InvoiceScanner from './InvoiceScanner';
@@ -73,6 +74,17 @@ function fromDraft(d: Draft): IngredientInput | string {
 
 /** The ingredient price list: everything dishes are costed from. */
 export default function IngredientsView() {
+  // Search shows an ingredient here: scrolled to and lit up for a moment.
+  const [found, setFound] = useState<string | null>(null);
+  useEffect(() => onFocusIngredient((id) => setFound(id)), []);
+  useEffect(() => {
+    if (!found) return;
+    const row = document.querySelector(`[data-ingredient-id="${CSS.escape(found)}"]`);
+    row?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const t = window.setTimeout(() => setFound(null), 2500);
+    return () => window.clearTimeout(t);
+  }, [found]);
+
   const { mode, status, error, ingredients, saveIngredient, deleteIngredient, canEdit } = useKitchen();
   const { enabled, openSignIn } = useAuth();
   const [draft, setDraft] = useState<Draft>(EMPTY);
@@ -219,7 +231,12 @@ export default function IngredientsView() {
             return (
               <li key={i.id} className="flex flex-col gap-2">
                 {newGroup && <h3 className="mt-3 text-xs uppercase tracking-wider text-copper">{CATEGORY_LABELS[i.category]}</h3>}
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-panel px-4 py-3" data-testid="ingredient-row">
+                <div
+                  className={'flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-panel px-4 py-3 transition-colors ' + (found === i.id ? 'border-copper ring-2 ring-copper/50' : 'border-line')}
+                  data-testid="ingredient-row"
+                  data-ingredient-id={i.id}
+                  data-found={found === i.id ? 'true' : undefined}
+                >
                   <div className="flex flex-col">
                     <span className="font-medium text-cream" data-testid="ingredient-name">
                       {i.name}

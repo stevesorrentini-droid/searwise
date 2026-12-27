@@ -26,3 +26,28 @@ export function onOpenInventoryImport(handler: () => void): () => void {
   window.addEventListener(OPEN_IMPORT, handler);
   return () => window.removeEventListener(OPEN_IMPORT, handler);
 }
+
+const OPEN_DISH = 'searwise:open-dish';
+const FOCUS_INGREDIENT = 'searwise:focus-ingredient';
+
+/** Open a saved dish or sub-recipe on Plate cost (from search). */
+export function openDish(id: string): void {
+  openTab('plate');
+  window.dispatchEvent(new CustomEvent<string>(OPEN_DISH, { detail: id }));
+}
+export function onOpenDish(handler: (id: string) => void): () => void {
+  const listener = (e: Event) => handler((e as CustomEvent<string>).detail);
+  window.addEventListener(OPEN_DISH, listener);
+  return () => window.removeEventListener(OPEN_DISH, listener);
+}
+
+/** Show an ingredient on the Ingredients tab (from search). */
+export function focusIngredient(id: string): void {
+  openTab('ingredients');
+  window.dispatchEvent(new CustomEvent<string>(FOCUS_INGREDIENT, { detail: id }));
+}
+export function onFocusIngredient(handler: (id: string) => void): () => void {
+  const listener = (e: Event) => handler((e as CustomEvent<string>).detail);
+  window.addEventListener(FOCUS_INGREDIENT, listener);
+  return () => window.removeEventListener(FOCUS_INGREDIENT, listener);
+}

@@ -12,6 +12,7 @@ import FoodMatrix from '@/components/FoodMatrix';
 import MiseView from '@/components/MiseView';
 import TempLog from '@/components/TempLog';
 import TodayCard from '@/components/TodayCard';
+import SearchBox from '@/components/SearchBox';
 import { useVenue } from '@/components/VenueProvider';
 
 const TABS = [
@@ -76,6 +77,7 @@ export default function Calculator() {
         </p>
       )}
       <TodayCard />
+      <SearchBox />
       {/* Phones and tablets: every tab in view at once (two rows), no sideways swiping. Laptops: one row. */}
       <div role="tablist" aria-label="Calculators" className="grid grid-cols-4 gap-1.5 lg:flex lg:gap-2 lg:border-b lg:border-line">
         {TABS.map((t) => (
