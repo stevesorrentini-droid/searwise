@@ -35,6 +35,12 @@ test.describe('Search engines', () => {
   });
 });
 
+test('Google Search Console can see its ownership file', async ({ request }) => {
+  const res = await request.get('/google8ffa18089eb39ee3.html');
+  expect(res.status()).toBe(200);
+  expect(await res.text()).toBe('google-site-verification: google8ffa18089eb39ee3.html');
+});
+
 test.describe('Link previews', () => {
   test('a shared link shows a title, a description and a 1200×627 picture', async ({ page, request }) => {
     await page.goto('/');
