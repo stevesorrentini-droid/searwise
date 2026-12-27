@@ -60,6 +60,7 @@ type Events = {
   count_sheet_printed: { items: number };
   order_sent: { how: 'copy' | 'share' | 'email'; items: number };
   prep_list_added: { items: number };
+  today_opened: { item: string; tab: string };
   temp_logged: { kind: string; ok: boolean };
   temp_log_downloaded: { days: number; readings: number };
   prep_labels_printed: { labels: number; items: number };
