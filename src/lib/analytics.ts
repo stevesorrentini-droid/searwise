@@ -60,7 +60,7 @@ type Events = {
   count_sheet_printed: { items: number };
   order_sent: { how: 'copy' | 'share' | 'email'; items: number };
   prep_list_added: { items: number };
-  install_opened: { how: 'prompt' | 'ios_steps' | 'steps' };
+  install_opened: { how: 'prompt' | 'tip' | 'auto_tip' | 'steps'; layout?: string };
   install_choice: { outcome: 'accepted' | 'dismissed' };
   app_installed: Record<string, never>;
   search_opened: { kind: 'dish' | 'ingredient' | 'tool'; chars: number };
