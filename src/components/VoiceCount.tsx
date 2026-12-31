@@ -282,7 +282,8 @@ export default function VoiceCount({
       )}
       <textarea
         ref={box}
-        className={field + ' min-h-28 w-full'}
+        // 16px at every width: smaller and iPhone zooms in when the box is tapped (sideways counts as a wide screen).
+        className={field.replace(' sm:text-sm', '') + ' min-h-28 w-full'}
         value={shown}
         onChange={(e) => {
           setInterim('');

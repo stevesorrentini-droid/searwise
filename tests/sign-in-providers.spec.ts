@@ -56,8 +56,13 @@ test.describe('Continue with Google inside Instagram', () => {
   test('Google is left out (it refuses in app browsers) and says how to get to it', async ({ page }) => {
     await mockGoogle(page, []);
     await openApp(page, '/?signin=google');
+    // Instagram's browser opens on the plate cost answer; its sign-in is the one they meet.
+    await page.getByTestId('arrival-save-open').click();
+    await expect(page.getByTestId('arrival-google')).toHaveCount(0);
+    await expect(page.getByTestId('arrival-google-in-app')).toContainText("Google sign-in doesn't work inside Instagram's browser.");
+    // Past that screen, the sign-in at the top leaves Google out too.
+    await page.getByTestId('arrival-skip').click();
     await page.getByTestId('sign-in-open').click();
     await expect(page.getByTestId('sign-in-google')).toHaveCount(0);
-    await expect(page.getByTestId('sign-in-google-in-app')).toContainText("Google sign-in doesn't work inside Instagram's browser.");
   });
 });
