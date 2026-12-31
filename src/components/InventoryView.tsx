@@ -33,6 +33,8 @@ import { loadPendingSales, storePendingSales, type PendingSales } from '@/lib/pe
 import { dishPrice } from '@/lib/food-cost';
 import type { ReportDish } from '@/lib/sales-report';
 import FoodCostView from './FoodCostView';
+import MonthTotalsForm from './MonthTotalsForm';
+import { deleteMonthTotals, listMonthTotals, saveMonthTotals, type MonthTotals } from '@/lib/month-totals';
 import SalesByPeriod from './SalesByPeriod';
 import SalesUpload from './SalesUpload';
 import UploadsHistory from './UploadsHistory';
@@ -420,6 +422,36 @@ function InventoryScreen() {
       cancelled = true;
     };
   }, [venueId, signedIn, ingredients, wasteVersion]);
+
+  // Past months entered from the kitchen's own sheet (Add a past month), and the form: closed, open
+  // for a new month, or open on a saved one.
+  const [sheets, setSheets] = useState<MonthTotals[]>([]);
+  const [addingMonth, setAddingMonth] = useState<false | 'new' | MonthTotals>(false);
+  useEffect(() => {
+    const db = getSupabase();
+    if (!db || !venueId || !signedIn) return;
+    let cancelled = false;
+    listMonthTotals(db, venueId)
+      .then((rows) => !cancelled && setSheets(rows))
+      .catch(() => !cancelled && setSheets([]));
+    return () => {
+      cancelled = true;
+    };
+  }, [venueId, signedIn]);
+  async function saveSheet(t: MonthTotals) {
+    const db = getSupabase();
+    if (!db || !venueId) throw new Error('offline');
+    await saveMonthTotals(db, venueId, t);
+    setSheets((prev) => [t, ...prev.filter((p) => p.month !== t.month)].sort((a, b) => b.month.localeCompare(a.month)));
+    setAddingMonth(false);
+  }
+  async function removeSheet(month: string) {
+    const db = getSupabase();
+    if (!db || !venueId) return;
+    await deleteMonthTotals(db, venueId, month);
+    setSheets((prev) => prev.filter((p) => p.month !== month));
+    track('month_totals_removed', {});
+  }
 
   // Invoices & sales, for what was bought in a month or any dates (by the date on each invoice).
   const [uploads, setUploads] = useState<UploadRecord[]>([]);
@@ -989,8 +1021,28 @@ function InventoryScreen() {
               The count sheet couldn&apos;t be made. Try again.
             </p>
           )}
+          {canEdit && (
+            <button
+              type="button"
+              onClick={() => setAddingMonth('new')}
+              className="min-h-11 rounded-md border border-line px-4 text-sm text-cream hover:border-copper sm:col-span-2"
+              data-testid="inventory-add-month"
+            >
+              Add a past month from your sheet
+            </button>
+          )}
         </div>
       </section>
+      {addingMonth && (
+        <MonthTotalsForm
+          key={addingMonth === 'new' ? 'new' : addingMonth.month}
+          today={today()}
+          existing={sheets}
+          start={addingMonth === 'new' ? undefined : addingMonth}
+          onSave={saveSheet}
+          onClose={() => setAddingMonth(false)}
+        />
+      )}
       {waiting && (
         <section className="flex flex-col gap-3 rounded-xl border border-copper/60 bg-panel p-4 sm:flex-row sm:items-center sm:justify-between" data-testid="count-waiting">
           <p className="text-sm text-cream">
@@ -1034,7 +1086,17 @@ function InventoryScreen() {
         }}
       />
 
-      <FoodCostView counts={counts} dishes={dishes} ingredients={ingredients} uploads={uploads} waste={waste} />
+      <FoodCostView
+        counts={counts}
+        dishes={dishes}
+        ingredients={ingredients}
+        uploads={uploads}
+        waste={waste}
+        sheets={sheets}
+        canEdit={canEdit}
+        onEditSheet={(t) => setAddingMonth(t)}
+        onRemoveSheet={removeSheet}
+      />
 
       {session && venueId && (
         <section className="rounded-xl border border-line p-5">

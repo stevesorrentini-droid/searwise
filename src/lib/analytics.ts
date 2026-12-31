@@ -38,6 +38,9 @@ type Events = {
   food_cost_compare_viewed: { grain: string; category: string };
   inventory_dates_picked: { custom: boolean };
   inventory_received_updated: { items: number };
+  month_totals_read: { found: number };
+  month_totals_saved: { from_file: boolean; replaced: boolean };
+  month_totals_removed: Record<string, never>;
   uploads_opened: { uploads: number };
   uploads_view_changed: { grain: string; show: string };
   uploads_exported: { format: string };
