@@ -3,7 +3,7 @@
  * Until PostHog is added to Searwise, track() does nothing; screens call it now so the events are
  * already in place when it's switched on.
  */
-export type SignInSource = 'header' | 'save_dish' | 'ingredients' | 'invoice' | 'inventory' | 'mise' | 'temps' | 'team_invite';
+export type SignInSource = 'header' | 'save_dish' | 'ingredients' | 'invoice' | 'inventory' | 'mise' | 'temps' | 'team_invite' | 'pricing' | 'arrival' | 'unsaved_banner' | 'menu_report';
 
 type Events = {
   sign_in_opened: { from: SignInSource };
@@ -39,6 +39,10 @@ type Events = {
   inventory_dates_picked: { custom: boolean };
   inventory_received_updated: { items: number };
   month_totals_read: { found: number };
+  /** The homepage pricing cards: which button, and whether the visitor was signed in. */
+  pricing_cta_clicked: { plan: 'free' | 'pro'; signed_in: boolean; place: 'home' | 'pricing_page' };
+  /** The hero buttons under the headline (regular homepage and the Instagram screen). */
+  hero_cta_clicked: { cta: 'start_free' | 'see_pro'; place: 'header' | 'instagram' };
   month_totals_saved: { from_file: boolean; replaced: boolean };
   month_totals_removed: Record<string, never>;
   uploads_opened: { uploads: number };

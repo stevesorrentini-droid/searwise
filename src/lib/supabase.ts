@@ -10,6 +10,9 @@ import { parseSignInLink, takeStashedSignInHash, type SignInLink } from './sign-
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 
+/** Accounts are set up on this deployment: known on the server too, so sign-up buttons can be in the page's HTML. */
+export const accountsConfigured = Boolean(url && key);
+
 let client: SupabaseClient | null = null;
 let signInLink: SignInLink | null = null;
 

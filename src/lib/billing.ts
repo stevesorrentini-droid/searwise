@@ -33,6 +33,26 @@ export const TRIAL_NOTE = `Card needed to start. You won't be charged for ${PRO_
 /** What Searwise Pro adds. Costing, yield tests, sub-recipes, the menu check-up and the food matrix stay free. */
 export const PRO_FEATURES = ['Invoice scanning', 'Inventory: counts, order lists, variance, uploads and downloads'];
 
+/** What's free, for the pricing cards and table, in the words the Terms use (keep the two in step). */
+export const FREE_FEATURES = [
+  'Plate and recipe costing, with sub-recipes and yield tests',
+  'Price the menu to your target food cost %',
+  'Menu check-up, the allergen food matrix and recipe cards',
+  'Prep lists, prep labels and temperature logs (free account)',
+];
+
+/** What Pro adds, for the pricing cards and table (the same things PRO_FEATURES names, spelled out). */
+export const PRO_PLAN_FEATURES = [
+  'Invoice scanning: each line read into your ingredient prices, with price-rise alerts',
+  'Inventory counts by voice or by hand, with pars and order lists by vendor',
+  'POS sales reports and variance: what was used against what the plates sold',
+  'Food cost % by month, the waste log and past months from your own sheet',
+  'Downloads as Excel or PDF, and counts uploaded from Excel, Google Sheets or a photo',
+];
+
+/** The monthly number alone, for price tags ("$49"). */
+export const PRO_PRICE = `$${PRICES.searwise.monthly}`;
+
 // ---------- Is billing on? ----------
 
 /** Turn payments on with NEXT_PUBLIC_BILLING_ENABLED=true, or at NEXT_PUBLIC_BILLING_STARTS (an ISO time). */

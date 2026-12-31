@@ -27,8 +27,12 @@ test.describe('Search engines', () => {
     await page.goto('/');
     await expect(page).toHaveTitle('Searwise · Free food cost calculator and kitchen inventory app');
     await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', /food cost and plate cost calculator/);
-    const data = JSON.parse((await page.locator('script[type="application/ld+json"]').textContent())!);
-    expect(data).toMatchObject({ '@type': 'WebApplication', name: 'Searwise', url: 'https://www.searwise.app/', offers: { price: '0' } });
+    const blocks = (await page.locator('script[type="application/ld+json"]').allTextContents()).map((t) => JSON.parse(t));
+    const data = blocks.find((b) => b['@graph'])!;
+    expect(blocks.find((b) => b['@type'] === 'FAQPage')?.mainEntity).toHaveLength(8);
+    const app = data['@graph'].find((n: { '@type': string }) => n['@type'] === 'WebApplication');
+    expect(app).toMatchObject({ name: 'Searwise', url: 'https://www.searwise.app/', offers: [{ price: '0' }, { name: 'Searwise Pro', price: '49' }] });
+    expect(data['@graph'].find((n: { '@type': string }) => n['@type'] === 'Organization')).toMatchObject({ founder: { name: 'Steven Sorrentini' } });
     await expect(page.getByTestId('about-searwise')).toContainText('free food cost calculator and kitchen inventory app');
     await expect(page.getByTestId('terms-link')).toHaveAttribute('href', '/terms');
     await expect(page.locator('meta[name="google-site-verification"]')).toHaveCount(0);

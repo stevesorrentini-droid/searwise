@@ -1,0 +1,26 @@
+# Searwise
+
+> Free food cost and plate cost calculator and kitchen inventory app for single-venue restaurants and kitchens. Cost any plate, sauce or sub-recipe after yield, see your food cost %, and get the price that hits your target. No login needed for costing.
+
+Searwise is run by Steven Sorrentini, a sole proprietor in Florida, doing business as Searwise. Updated December 30, 2026.
+
+## Pricing
+
+- Free: plate and recipe costing with sub-recipes and yield tests, pricing to a target food cost %, the menu check-up, the allergen food matrix and recipe cards, with or without an account. A free account saves your ingredients and dishes, and adds prep lists, prep labels and temperature logs.
+- Searwise Pro: $49/month per venue, billed monthly, no contract, no setup fee; $69/month per venue together with Shakewise Pro for the bar. 30-day free trial (a card is needed to start it; cancel anytime before it ends and pay nothing). Pro adds invoice scanning with price-rise alerts, inventory counts by voice with pars and order lists by vendor, POS sales reports and variance, food cost % by month, the waste log, past months from your own sheet, and downloads.
+
+## Pages
+
+- [Home and calculator](https://www.searwise.app/): cost a plate, price the menu, count the walk-in by voice
+- [Pricing](https://www.searwise.app/pricing): Free and Pro, line by line, with common questions
+- [Searwise vs MarketMan](https://www.searwise.app/vs/marketman): side-by-side pricing and features
+- [About](https://www.searwise.app/about): who runs Searwise and why
+- [Terms](https://www.searwise.app/terms) and [Privacy](https://www.searwise.app/privacy)
+
+## Not for
+
+Multi-venue groups, central kitchens and finance teams. Searwise does not connect directly to a POS yet; it reads an uploaded item sales report (Excel, CSV, PDF or a photo).
+
+## Sister app
+
+[Shakewise](https://www.shakewise.app): pour cost calculator and bar inventory app for the bar.
