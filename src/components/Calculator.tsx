@@ -7,6 +7,7 @@ import MenuCheck from '@/components/MenuCheck';
 import PlateCalculator from '@/components/PlateCalculator';
 import YieldCalculator from '@/components/YieldCalculator';
 import { useKitchen } from '@/components/KitchenProvider';
+import UnsavedBanner from './UnsavedBanner';
 import { onOpenTab } from '@/lib/nav';
 import FoodMatrix from '@/components/FoodMatrix';
 import MiseView from '@/components/MiseView';
@@ -77,6 +78,7 @@ export default function Calculator() {
           </button>
         </p>
       )}
+      <UnsavedBanner />
       <HandoffCard />
       <TodayCard />
       <SearchBox />

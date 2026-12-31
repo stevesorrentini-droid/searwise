@@ -81,6 +81,13 @@ export async function updateCountSales(db: SupabaseClient, id: string, sales: Sa
   return countFromRow(data);
 }
 
+/** A saved count's lines changed (Received updated from invoices dated in its period). */
+export async function updateCountLines(db: SupabaseClient, id: string, lines: CountLine[]): Promise<FoodCount> {
+  const { data, error } = await db.from('food_counts').update({ lines }).eq('id', id).select(COUNT_COLUMNS).single();
+  if (error) throw new Error(error.message);
+  return countFromRow(data);
+}
+
 export async function deleteCount(db: SupabaseClient, id: string): Promise<void> {
   const { error } = await db.from('food_counts').delete().eq('id', id);
   if (error) throw new Error(error.message);

@@ -1,5 +1,19 @@
 import type { NextConfig } from "next";
 
+// HeyCatch short links: one letter or digit per channel (searwise.app/i for Instagram), each sent to
+// the home page with what HeyCatch reads to credit the visit. First match wins.
+const CATCH_PLATFORMS: Record<string, string> = {
+  x: 'x',
+  f: 'facebook',
+  i: 'instagram',
+  r: 'reddit',
+  l: 'linkedin',
+  t: 'tiktok',
+  y: 'youtube',
+  h: 'threads',
+  p: 'pinterest',
+};
+
 const nextConfig: NextConfig = {
   // Tests build into their own folder, so they can run while `npm run dev` is running.
   distDir: process.env.NEXT_DIST_DIR || '.next',
@@ -12,6 +26,23 @@ const nextConfig: NextConfig = {
   // A #fragment (an email sign-in link, a switch from Shakewise) survives the redirect.
   async redirects() {
     return [
+      // Short link for social bios: Instagram shows the address itself on the profile, so the link in
+      // bio is searwise.app/ig rather than a long tracking address. Temporary (307), so it can change.
+      {
+        source: '/ig',
+        destination: '/?utm_source=ig&utm_medium=social&utm_content=link_in_bio',
+        permanent: false,
+      },
+      ...Object.entries(CATCH_PLATFORMS).map(([letter, platform]) => ({
+        source: `/${letter}`,
+        destination: `/?utm_source=${platform}&utm_campaign=heycatch&utm_content=${letter}`,
+        permanent: false,
+      })),
+      {
+        source: '/:l([a-z0-9])',
+        destination: '/?utm_campaign=heycatch&utm_content=:l',
+        permanent: false,
+      },
       {
         source: '/:path*',
         has: [{ type: 'host', value: 'searwise.vercel.app' }],

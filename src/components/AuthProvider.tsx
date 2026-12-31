@@ -6,6 +6,7 @@ import { getSupabase, takeSignInLink } from '@/lib/supabase';
 import { EXPIRED_LINK_MESSAGE } from '@/lib/sign-in-link';
 import { HANDOFF_FAILED_MESSAGE } from '@/lib/app-switch';
 import { markVenuePicked, setOpenVenueId } from '@/lib/venues';
+import { HEYCATCH_ON } from '@/lib/heycatch-key';
 import { applySignInPreviewParam, type SignInProvider } from '@/lib/sign-in-providers';
 import { track, type SignInSource } from '@/lib/analytics';
 
@@ -85,6 +86,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const user = next?.user.id ?? null;
       // A real sign-in: SIGNED_IN for a different user than before (not a tab coming back into view).
       if (event === 'SIGNED_IN' && user && signedInUser !== undefined && user !== signedInUser) track('signed_in', {});
+      // HeyCatch (when on): who this is, once per change of account (not on every token refresh).
+      // Signed out: forget them, so the next person on this browser starts anonymous.
+      if (HEYCATCH_ON && user !== signedInUser && (next || signedInUser)) {
+        const who = next?.user;
+        void import('@heycatch/sdk').then(({ analytics }) => {
+          if (user && who) {
+            const name = who.user_metadata?.full_name ?? who.user_metadata?.name;
+            analytics.setIdentity(user, { email: who.email, ...(name ? { name } : {}) }, { signup_date: who.created_at });
+          } else analytics.resetIdentity();
+        });
+      }
       signedInUser = user;
     });
 

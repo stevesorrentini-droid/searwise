@@ -20,11 +20,17 @@ export default function SignInForm({
   intro,
   testIdPrefix = 'sign-in',
   autoFocus = false,
+  sentNote,
+  onSent,
 }: {
   from: SignInSource;
   intro?: ReactNode;
   testIdPrefix?: string;
   autoFocus?: boolean;
+  /** A line under the code box once the email is sent ("Keep this tab open…"). */
+  sentNote?: string;
+  /** The email went out. */
+  onSent?: () => void;
 }) {
   const { linkError, sendSignInLink, verifyCode, signInWithProvider } = useAuth();
   // Known only in the browser (settings, preview switch, which app's browser this is).
@@ -72,6 +78,7 @@ export default function SignInForm({
       await sendSignInLink(email, from);
       setStatus('sent');
       setSentTo(email);
+      onSent?.();
       setMessage(`Check ${email} for your sign-in link and code.`);
     } catch (err) {
       setStatus('error');
@@ -177,6 +184,11 @@ export default function SignInForm({
             <p className="rounded-md border border-copper/60 bg-copper/10 px-3 py-2 text-sm text-cream" data-testid={`${testIdPrefix}-in-app`}>
               You&apos;re in {inApp}&apos;s browser. The link in the email opens a different browser, so type the 6-digit code
               from the email here instead.
+            </p>
+          )}
+          {sentNote && (
+            <p className="text-sm text-cream" data-testid={`${testIdPrefix}-sent-note`}>
+              {sentNote}
             </p>
           )}
           <label className="text-sm text-muted" htmlFor={`${testIdPrefix}-code`}>

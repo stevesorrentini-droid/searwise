@@ -7,7 +7,7 @@ import type { Dish } from '@/lib/dishes';
 import {
   bucketLabel,
   bucketRange,
-  costBuckets,
+  costBucketsWithSheets,
   costPct,
   dayOfIso,
   purchasesIn,
@@ -19,6 +19,7 @@ import {
   type DayRange,
   type Grain,
 } from '@/lib/food-cost';
+import { monthCost, monthPct, monthSalesTotal, type MonthTotals } from '@/lib/month-totals';
 import { CATEGORIES, CATEGORY_LABELS, type Ingredient } from '@/lib/ingredients';
 import type { FoodCount } from '@/lib/inventory';
 
@@ -44,6 +45,10 @@ export default function FoodCostView({
   ingredients,
   uploads = [],
   waste = [],
+  sheets = [],
+  canEdit = false,
+  onEditSheet,
+  onRemoveSheet,
 }: {
   counts: FoodCount[];
   dishes: Dish[];
@@ -52,6 +57,12 @@ export default function FoodCostView({
   uploads?: { kind: string; docDate: string; total: number }[];
   /** Waste, by the day it happened. */
   waste?: { loggedAt: string; amount: number; unitCost: number }[];
+  /** Months entered from the kitchen's own sheet (Add a past month). */
+  sheets?: MonthTotals[];
+  /** A manager: may edit or remove a sheet month. */
+  canEdit?: boolean;
+  onEditSheet?: (t: MonthTotals) => void;
+  onRemoveSheet?: (month: string) => Promise<void>;
 }) {
   const [grain, setGrain] = useState<Pick>('month');
   const [category, setCategory] = useState<CategoryPick>('all');
@@ -62,11 +73,11 @@ export default function FoodCostView({
   });
   const custom = useMemo(() => (grain === 'dates' ? rangeBucket(counts, dishes, ingredients, range) : null), [counts, dishes, ingredients, grain, range]);
   const buckets: Bucket[] = useMemo(
-    () => (grain === 'dates' ? (custom ? [custom] : []) : costBuckets(counts, dishes, ingredients, grain)),
-    [counts, dishes, ingredients, grain, custom],
+    () => (grain === 'dates' ? (custom ? [custom] : []) : costBucketsWithSheets(counts, dishes, ingredients, grain, sheets)),
+    [counts, dishes, ingredients, grain, custom, sheets],
   );
   const [openKey, setOpenKey] = useState<string | null>(null);
-  if (counts.length < 2) return null;
+  if (counts.length < 2 && sheets.length === 0) return null;
   const open = buckets.find((b) => b.key === openKey) ?? buckets[0];
   const shares = open ? usedShares(open) : [];
   const openRange = open ? (open.key === 'dates' ? range : bucketRange(open.key)) : null;
@@ -78,8 +89,11 @@ export default function FoodCostView({
     <section className="flex flex-col gap-4 rounded-xl border border-line bg-panel p-5" data-testid="food-cost">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h3 className="font-serif text-xl text-cream">Food cost from your counts</h3>
-          <p className="text-sm text-muted">What went out of the kitchen (start + received − end, at cost) over what the plates sold brought in.</p>
+          <h3 className="font-serif text-xl text-cream">{sheets.length ? 'Food cost by month' : 'Food cost from your counts'}</h3>
+          <p className="text-sm text-muted">
+            What went out of the kitchen (start + received − end, at cost) over what the plates sold brought in
+            {sheets.length ? ', from your counts and the months entered from your own sheet' : ''}.
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div role="group" aria-label="Group by" className="flex gap-1">
@@ -179,6 +193,14 @@ export default function FoodCostView({
                     <button type="button" className="text-left" onClick={() => setOpenKey(b.key)} data-testid="food-cost-label">
                       {nameOf(b)}
                     </button>
+                    {(b.sheetMonths ?? 0) > 0 && (
+                      <span className="ml-2 rounded-full border border-copper/60 px-2 py-0.5 text-[11px] text-copper" data-testid="food-cost-from-sheet">
+                        {b.sheetMonths === b.periods ? 'From your sheet' : `${b.sheetMonths} from your sheet`}
+                      </span>
+                    )}
+                    {(b.sheetMonths ?? 0) > 0 && category !== 'all' && (
+                      <span className="block text-xs text-muted">A sheet gives one cost for all food, so its months show under All food only.</span>
+                    )}
                     {b.periodsWithoutSales > 0 && (
                       <span className="block text-xs text-muted">
                         {b.periodsWithoutSales} of {b.periods} period{b.periods === 1 ? '' : 's'} without sales, left out of the %
@@ -201,7 +223,20 @@ export default function FoodCostView({
         </table>
       </div>
 
-      {open && (
+      {open?.sheet && (
+        <SheetMonth
+          totals={open.sheet}
+          name={nameOf(open)}
+          counts={counts.filter((c) => c.countedAt.slice(0, 7) === open.sheet!.month || dayOfIso(c.countedAt).slice(0, 7) === open.sheet!.month).length}
+          canChange={canEdit}
+          onEdit={() => onEditSheet?.(open.sheet!)}
+          onRemove={async () => {
+            await onRemoveSheet?.(open.sheet!.month);
+            setOpenKey(null);
+          }}
+        />
+      )}
+      {open && !open.sheet && (
         <div className="flex flex-col gap-2 border-t border-line pt-3" data-testid="food-cost-detail">
           <p className="text-sm text-cream">
             {nameOf(open)}
@@ -253,5 +288,110 @@ export default function FoodCostView({
         </div>
       )}
     </section>
+  );
+}
+
+/** A month entered from the kitchen's own sheet: its food cost and the numbers behind it. */
+function SheetMonth({
+  name,
+  totals: t,
+  counts,
+  canChange,
+  onEdit,
+  onRemove,
+}: {
+  name: string;
+  totals: MonthTotals;
+  counts: number;
+  canChange: boolean;
+  onEdit: () => void;
+  onRemove: () => Promise<void>;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const [removing, setRemoving] = useState<'idle' | 'busy' | 'failed'>('idle');
+  const pct = monthPct(t);
+  const stat = (label: string, value: string, testId: string, hint?: string) => (
+    <div>
+      <dt className="text-xs text-muted">{label}</dt>
+      <dd className="tabular-nums text-cream" data-testid={testId}>
+        {value}
+      </dd>
+      {hint && <dd className="text-xs text-muted">{hint}</dd>}
+    </div>
+  );
+  const salesParts = (
+    [
+      ['Food', t.sales.food],
+      ['Catering', t.sales.catering],
+      ['Other', t.sales.other],
+    ] as [string, number][]
+  ).filter(([, v]) => v > 0);
+  return (
+    <div className="flex flex-col gap-3 border-t border-line pt-3" data-testid="month-card">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <p className="text-cream" data-testid="month-name">
+          {name} food cost
+          <span className="ml-2 rounded-full border border-copper/60 px-2 py-0.5 text-[11px] text-copper" data-testid="month-from-sheet">
+            From your sheet
+          </span>
+        </p>
+        {/* Two decimals, as month-end sheets write it, so it reads the same as theirs. */}
+        <p className="font-serif text-3xl tabular-nums text-cream" data-testid="month-pct">
+          {pct === null ? '—' : `${(pct * 100).toFixed(2)}%`}
+        </p>
+      </div>
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm sm:grid-cols-3">
+        {stat('Used, at cost', formatMoney(monthCost(t)), 'month-used')}
+        {stat('Food sales', formatMoney(monthSalesTotal(t)), 'month-sales', salesParts.length > 1 ? salesParts.map(([k, v]) => `${k} ${formatMoney(v)}`).join(' · ') : undefined)}
+        {stat('Purchases', formatMoney(t.purchases), 'month-purchases')}
+        {stat('Opening stock', formatMoney(t.opening), 'month-opening')}
+        {stat('Closing stock', formatMoney(t.closing), 'month-closing')}
+        {stat('Left without being sold', formatMoney(t.otherOut), 'month-other-out', t.otherNote || undefined)}
+      </dl>
+      <p className="text-xs text-muted" data-testid="month-counts">
+        Entered from {t.source ? `“${t.source}”` : 'your numbers'}: opening stock + purchases − closing stock − what left without being sold,
+        over food sales.
+        {counts > 0 ? ` ${counts} ${counts === 1 ? 'count is' : 'counts are'} in ${name} too; this month's % uses your sheet.` : ''}
+      </p>
+      {canChange && (
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <button type="button" onClick={onEdit} className="min-h-11 text-copper hover:underline" data-testid="month-sheet-edit">
+            Edit numbers
+          </button>
+          {confirming ? (
+            <>
+              <span className="text-muted">Remove {name}&apos;s numbers? This can&apos;t be undone.</span>
+              <button
+                type="button"
+                disabled={removing === 'busy'}
+                onClick={() => {
+                  setRemoving('busy');
+                  onRemove().then(
+                    () => setRemoving('idle'),
+                    () => setRemoving('failed'),
+                  );
+                }}
+                className="min-h-11 text-bad hover:underline disabled:opacity-50"
+                data-testid="month-sheet-remove-confirm"
+              >
+                Remove
+              </button>
+              <button type="button" onClick={() => setConfirming(false)} className="min-h-11 text-muted hover:text-cream">
+                Keep
+              </button>
+            </>
+          ) : (
+            <button type="button" onClick={() => setConfirming(true)} className="min-h-11 text-muted hover:text-cream" data-testid="month-sheet-remove">
+              Remove
+            </button>
+          )}
+          {removing === 'failed' && (
+            <span className="text-bad" role="alert">
+              It couldn&apos;t be removed. Try again.
+            </span>
+          )}
+        </div>
+      )}
+    </div>
   );
 }

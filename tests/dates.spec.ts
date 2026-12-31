@@ -130,4 +130,22 @@ test.describe('By the date it happened', () => {
     await cost.getByTestId('food-cost-grain-month').click();
     await expect(cost.getByTestId('food-cost-from')).toHaveCount(0);
   });
+
+  test('an invoice dated into a saved count shows on it, and Update Received fixes what the period used', async ({ page }) => {
+    // Scanned after the Dec 1 count was saved, but dated Nov 20: it belongs to the period Nov 15 → Dec 1.
+    const { countsSent } = await setup(page, [
+      { ingredient_id: CHICKEN.id, packs: 2, received_at: noon('2026-11-20') },
+      { ingredient_id: CHICKEN.id, packs: 1, received_at: noon('2026-12-03') }, // after the Dec 1 count: not this one
+    ]);
+    await page.getByTestId('count-history-item').filter({ hasText: 'Dec 1, 2026' }).click();
+    await expect(page.getByTestId('report-date')).toHaveText('Count of Dec 1, 2026');
+    const missing = page.getByTestId('count-invoices-missing');
+    await expect(missing).toContainText('Invoices dated between Nov 15, 2026 and this count');
+    await expect(missing.getByTestId('count-invoices-missing-line')).toHaveText(['Chicken breast: 80 lb on invoices, Received 0 lb']);
+    await missing.getByTestId('count-invoices-apply').click();
+    await expect(page.getByTestId('count-invoices-updated')).toBeVisible();
+    await expect(missing).toHaveCount(0);
+    const patch = countsSent.find((r) => r.method === 'PATCH')!;
+    expect((patch.body as { lines: { ingredientId: string; received: number }[] }).lines.find((l) => l.ingredientId === CHICKEN.id)?.received).toBe(2);
+  });
 });

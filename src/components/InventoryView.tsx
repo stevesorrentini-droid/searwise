@@ -28,11 +28,13 @@ import {
   type PrepCountLine,
   type SaleLine,
 } from '@/lib/inventory';
-import { deleteCount, insertCount, listCounts, listDeliveries, updateCountSales, type Delivery } from '@/lib/inventory-db';
+import { deleteCount, insertCount, listCounts, listDeliveries, updateCountLines, updateCountSales, type Delivery } from '@/lib/inventory-db';
 import { loadPendingSales, storePendingSales, type PendingSales } from '@/lib/pending-sales';
 import { dishPrice } from '@/lib/food-cost';
 import type { ReportDish } from '@/lib/sales-report';
 import FoodCostView from './FoodCostView';
+import MonthTotalsForm from './MonthTotalsForm';
+import { deleteMonthTotals, listMonthTotals, saveMonthTotals, type MonthTotals } from '@/lib/month-totals';
 import SalesByPeriod from './SalesByPeriod';
 import SalesUpload from './SalesUpload';
 import UploadsHistory from './UploadsHistory';
@@ -60,6 +62,7 @@ import CountExport from './CountExport';
 import OrderSend from './OrderSend';
 import { orderMessage } from '@/lib/order-message';
 import { lastVendors, ordersByVendor } from '@/lib/order-vendors';
+import InventoryDemo from './InventoryDemo';
 import InventoryImport from './InventoryImport';
 import { ProGate } from './Upgrade';
 import { UploadIcon } from './UploadInventoryCard';
@@ -112,8 +115,11 @@ function CountReport({
   canChange = true,
   waste = [],
   deliveries = [],
+  onSaveLines,
 }: {
   count: FoodCount;
+  /** Saves new lines on this count (Received updated from invoices dated in its period). */
+  onSaveLines?: (lines: CountLine[]) => Promise<void>;
   /** Recent deliveries: who last brought each ingredient in, so the order splits by vendor. */
   deliveries?: Delivery[];
   counts: FoodCount[];
@@ -143,6 +149,24 @@ function CountReport({
   const summary = summarizeVariance(usage, expected, wasted);
   const anyWaste = gaps.some((v) => v.wasted !== 0);
 
+  // Invoices dated in this count's period, which may have been scanned (or had their date fixed)
+  // after it was saved: what they brought in that Received doesn't show yet.
+  const invoiced = previous ? receivedBetween(deliveries, previous.countedAt, count.countedAt) : new Map<string, number>();
+  const notReceived = count.lines
+    .map((line) => ({ line, invoiced: invoiced.get(line.ingredientId) ?? 0 }))
+    .filter(({ line, invoiced: packs }) => packs - (line.received ?? 0) > 0.0001);
+  const [updating, setUpdating] = useState<'idle' | 'saving' | 'done' | 'error'>('idle');
+  async function updateReceived() {
+    if (!onSaveLines) return;
+    setUpdating('saving');
+    try {
+      await onSaveLines(count.lines.map((l) => ((invoiced.get(l.ingredientId) ?? 0) > (l.received ?? 0) ? { ...l, received: invoiced.get(l.ingredientId)! } : l)));
+      setUpdating('done');
+    } catch {
+      setUpdating('error');
+    }
+  }
+
   return (
     <section aria-label={`Count of ${dateText(count.countedAt)}`} className="flex flex-col gap-5 rounded-xl border border-line bg-panel p-5" data-testid="count-report">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -153,6 +177,49 @@ function CountReport({
       </div>
 
       <CountExport count={count} previous={previous} venueName={venueName} venueId={venueId} waste={waste} />
+
+      {previous && canChange && onSaveLines && notReceived.length > 0 && (
+        <div className="flex flex-col gap-2 rounded-xl border border-copper/60 bg-raised p-4" data-testid="count-invoices-missing">
+          <p className="text-sm text-cream">
+            Invoices dated between {dateText(previous.countedAt)} and this count brought in more than its Received shows
+            {notReceived.length === 1 ? '' : ` for ${notReceived.length} ingredients`}:
+          </p>
+          <ul className="text-sm text-muted">
+            {notReceived.slice(0, 8).map(({ line, invoiced: packs }) => (
+              <li key={line.ingredientId} data-testid="count-invoices-missing-line">
+                {line.name}: {formatAmount(packs, line.packSize, line.packUnit)} on invoices, Received{' '}
+                {formatAmount(line.received ?? 0, line.packSize, line.packUnit)}
+              </li>
+            ))}
+            {notReceived.length > 8 && <li>and {notReceived.length - 8} more</li>}
+          </ul>
+          <p className="text-xs text-muted">
+            Usually an invoice scanned after this count was saved, or one whose date was fixed later. Updating Received changes what
+            this period used; what was counted stays as it is.
+          </p>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              disabled={updating === 'saving'}
+              onClick={() => void updateReceived()}
+              className="min-h-11 rounded-md bg-copper px-4 text-sm font-medium text-ink disabled:opacity-60"
+              data-testid="count-invoices-apply"
+            >
+              {updating === 'saving' ? 'Updating…' : 'Update Received from invoices'}
+            </button>
+            {updating === 'error' && (
+              <p className="text-sm text-bad" role="alert">
+                Couldn&apos;t update it. Try again.
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+      {updating === 'done' && notReceived.length === 0 && (
+        <p className="text-sm text-good" role="status" data-testid="count-invoices-updated">
+          Received updated from the invoices dated in this period. Usage below is updated.
+        </p>
+      )}
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
         <Stat label="On hand" value={formatMoney(value.total)} testId="report-value" />
@@ -357,6 +424,36 @@ function InventoryScreen() {
     };
   }, [venueId, signedIn, ingredients, wasteVersion]);
 
+  // Past months entered from the kitchen's own sheet (Add a past month), and the form: closed, open
+  // for a new month, or open on a saved one.
+  const [sheets, setSheets] = useState<MonthTotals[]>([]);
+  const [addingMonth, setAddingMonth] = useState<false | 'new' | MonthTotals>(false);
+  useEffect(() => {
+    const db = getSupabase();
+    if (!db || !venueId || !signedIn) return;
+    let cancelled = false;
+    listMonthTotals(db, venueId)
+      .then((rows) => !cancelled && setSheets(rows))
+      .catch(() => !cancelled && setSheets([]));
+    return () => {
+      cancelled = true;
+    };
+  }, [venueId, signedIn]);
+  async function saveSheet(t: MonthTotals) {
+    const db = getSupabase();
+    if (!db || !venueId) throw new Error('offline');
+    await saveMonthTotals(db, venueId, t);
+    setSheets((prev) => [t, ...prev.filter((p) => p.month !== t.month)].sort((a, b) => b.month.localeCompare(a.month)));
+    setAddingMonth(false);
+  }
+  async function removeSheet(month: string) {
+    const db = getSupabase();
+    if (!db || !venueId) return;
+    await deleteMonthTotals(db, venueId, month);
+    setSheets((prev) => prev.filter((p) => p.month !== month));
+    track('month_totals_removed', {});
+  }
+
   // Invoices & sales, for what was bought in a month or any dates (by the date on each invoice).
   const [uploads, setUploads] = useState<UploadRecord[]>([]);
   const [uploadsVersion, setUploadsVersion] = useState(0);
@@ -532,6 +629,8 @@ function InventoryScreen() {
 
   if (!session) {
     return (
+      <div className="flex flex-col gap-6">
+        <InventoryDemo />
       <section className="flex flex-col gap-3 rounded-xl border border-line bg-panel p-5" data-testid="inventory-signed-out">
         <h2 className="font-serif text-2xl text-cream">Inventory</h2>
         <p className="text-sm text-muted">
@@ -545,6 +644,7 @@ function InventoryScreen() {
           </button>
         )}
       </section>
+      </div>
     );
   }
   if (!ready || kitchenStatus === 'loading') {
@@ -925,8 +1025,28 @@ function InventoryScreen() {
               The count sheet couldn&apos;t be made. Try again.
             </p>
           )}
+          {canEdit && (
+            <button
+              type="button"
+              onClick={() => setAddingMonth('new')}
+              className="min-h-11 rounded-md border border-line px-4 text-sm text-cream hover:border-copper sm:col-span-2"
+              data-testid="inventory-add-month"
+            >
+              Add a past month from your sheet
+            </button>
+          )}
         </div>
       </section>
+      {addingMonth && (
+        <MonthTotalsForm
+          key={addingMonth === 'new' ? 'new' : addingMonth.month}
+          today={today()}
+          existing={sheets}
+          start={addingMonth === 'new' ? undefined : addingMonth}
+          onSave={saveSheet}
+          onClose={() => setAddingMonth(false)}
+        />
+      )}
       {waiting && (
         <section className="flex flex-col gap-3 rounded-xl border border-copper/60 bg-panel p-4 sm:flex-row sm:items-center sm:justify-between" data-testid="count-waiting">
           <p className="text-sm text-cream">
@@ -948,7 +1068,13 @@ function InventoryScreen() {
         </p>
       )}
 
-      {openCount && <CountReport key={openCount.id} count={openCount} counts={counts} venueName={venueName} venueId={venueId} onDelete={() => remove(openCount.id)} canChange={canEdit || !openCount.userId || openCount.userId === session?.user.id} waste={waste} deliveries={ready?.deliveries} />}
+      {openCount && <CountReport key={openCount.id} count={openCount} counts={counts} venueName={venueName} venueId={venueId} onDelete={() => remove(openCount.id)} canChange={canEdit || !openCount.userId || openCount.userId === session?.user.id} waste={waste} deliveries={ready?.deliveries} onSaveLines={async (lines) => {
+            const db = getSupabase();
+            if (!db) throw new Error('Accounts are not available right now.');
+            const saved = await updateCountLines(db, openCount.id, lines);
+            setData((d) => (d ? { ...d, counts: d.counts.map((c) => (c.id === saved.id ? { ...c, lines: saved.lines } : c)) } : d));
+            track('inventory_received_updated', { items: lines.length });
+          }} />}
 
       <SalesByPeriod
         counts={counts}
@@ -964,7 +1090,17 @@ function InventoryScreen() {
         }}
       />
 
-      <FoodCostView counts={counts} dishes={dishes} ingredients={ingredients} uploads={uploads} waste={waste} />
+      <FoodCostView
+        counts={counts}
+        dishes={dishes}
+        ingredients={ingredients}
+        uploads={uploads}
+        waste={waste}
+        sheets={sheets}
+        canEdit={canEdit}
+        onEditSheet={(t) => setAddingMonth(t)}
+        onRemoveSheet={removeSheet}
+      />
 
       {session && venueId && (
         <section className="rounded-xl border border-line p-5">
