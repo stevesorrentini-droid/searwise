@@ -37,7 +37,7 @@ export const PRO_FEATURES = ['Invoice scanning', 'Inventory: counts, order lists
 export const FREE_FEATURES = [
   'Plate and recipe costing, with sub-recipes and yield tests',
   'Price the menu to your target food cost %',
-  'Menu check-up, the allergen food matrix and recipe cards',
+  'Menu check-up (with a PDF or Excel download), the allergen food matrix and recipe cards',
   'Prep lists, prep labels and temperature logs (free account)',
 ];
 
@@ -47,7 +47,7 @@ export const PRO_PLAN_FEATURES = [
   'Inventory counts by voice or by hand, with pars and order lists by vendor',
   'POS sales reports and variance: what was used against what the plates sold',
   'Food cost % by month, the waste log and past months from your own sheet',
-  'Downloads as Excel or PDF, and counts uploaded from Excel, Google Sheets or a photo',
+  'Counts downloaded as Excel or PDF, and uploaded from Excel, Google Sheets or a photo',
 ];
 
 /** The monthly number alone, for price tags ("$49"). */

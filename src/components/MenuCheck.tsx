@@ -4,9 +4,12 @@ import { useMemo, useState } from 'react';
 import { track } from '@/lib/analytics';
 import { formatMoney } from '@/lib/costing';
 import { COURSES, cleanCourse, type Course } from '@/lib/dishes';
-import { MENU_LISTS, checkMenu, listCounts, listLabel, type MenuList, type MenuRow } from '@/lib/menu-check';
+import { MENU_LISTS, checkMenu, listCounts, listLabel, type MenuCheck as MenuCheckResult, type MenuList, type MenuRow } from '@/lib/menu-check';
 import { parseAmount } from '@/lib/parse';
+import { download, toExcel, toPdf } from '@/lib/export-files';
+import { menuReport } from '@/lib/menu-report';
 import { useKitchen } from './KitchenProvider';
+import { useVenue } from './VenueProvider';
 import { ErrorText, Stat, inputClass } from './ui';
 
 const pct = (n: number) => `${(n * 100).toFixed(1)}%`;
@@ -121,6 +124,33 @@ const EMPTY_LIST: Record<Exclude<MenuList, 'full'>, string> = {
   dessert: "No desserts yet. Set a dish's course to Dessert in the full menu.",
 };
 
+/** The list shown, as Excel or PDF: made in the browser, so it's instant. */
+function MenuDownload({ check, list }: { check: MenuCheckResult; list: MenuList }) {
+  const { venue } = useVenue();
+  const [busy, setBusy] = useState(false);
+  const go = async (format: 'xlsx' | 'pdf') => {
+    setBusy(true);
+    try {
+      const report = menuReport(check, list, venue?.name ?? '');
+      download(format === 'xlsx' ? await toExcel(report) : await toPdf(report), `${report.fileName}.${format}`);
+      track('menu_exported', { format, list });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="menu-download">
+      <span className="text-muted">Download {list === 'full' ? 'the menu' : 'this list'}:</span>
+      <button type="button" disabled={busy} onClick={() => void go('xlsx')} className="min-h-9 rounded-md border border-line px-3 text-cream hover:border-copper" data-testid="export-menu-xlsx">
+        Excel
+      </button>
+      <button type="button" disabled={busy} onClick={() => void go('pdf')} className="min-h-9 rounded-md border border-line px-3 text-cream hover:border-copper" data-testid="export-menu-pdf">
+        PDF
+      </button>
+    </div>
+  );
+}
+
 export default function MenuCheck() {
   const { dishes, costContext } = useKitchen();
   const [list, setList] = useState<MenuList>('full');
@@ -188,6 +218,8 @@ export default function MenuCheck() {
         />
         <Stat label="Repricing adds, per plate" value={check.over ? formatMoney(check.repriceGain) : '—'} testId="menu-gain" />
       </div>
+
+      <MenuDownload check={check} list={list} />
 
       <p className="text-sm text-muted">
         {list === 'full' ? 'Every dish' : listLabel(list)}, worst food cost % first. Enter plates sold from your POS for the same

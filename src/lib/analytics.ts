@@ -40,6 +40,8 @@ type Events = {
   inventory_received_updated: { items: number };
   month_totals_read: { found: number };
   inventory_demo_shown: Record<string, never>;
+  menu_exported: { format: 'xlsx' | 'pdf'; list: string };
+  unsaved_banner_shown: { ingredients: number; dishes: number };
   arrival_hero_shown: { from: 'instagram' };
   arrival_costed: { from: 'instagram' };
   arrival_hero_skip: { from: 'instagram' };

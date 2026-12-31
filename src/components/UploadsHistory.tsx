@@ -298,16 +298,16 @@ export default function UploadsHistory({ userId, venueId, reload = 0 }: { userId
                             )}
                             {u.source === 'deliveries' && (
                               <p className="text-xs text-muted" data-testid="uploads-earlier-note">
-                                Saved before this tab existed: read from what the invoice logged as received, priced at each bottle&apos;s cost now. The date printed on it wasn&apos;t kept then.
+                                Saved before this tab existed: read from what the invoice logged as received, priced at each ingredient&apos;s cost now. The date printed on it wasn&apos;t kept then.
                               </p>
                             )}
                             {u.source === 'count' && (
                               <p className="text-xs text-muted" data-testid="uploads-earlier-note">
-                                Saved before this tab existed: the drinks sold on your count, for the period it closes, at today&apos;s menu prices.
+                                Saved before this tab existed: the plates sold on your count, for the period it closes, at today&apos;s menu prices.
                               </p>
                             )}
                             {u.kind === 'sales' && u.lines.some((l) => l.price === null) && (
-                              <p className="text-xs text-muted">Drinks with no menu price when the report was used count as $0.</p>
+                              <p className="text-xs text-muted">Dishes with no menu price when the report was used count as $0.</p>
                             )}
                             {u.kind === 'invoice' && (canEdit || u.userId === userId) && (
                               <InvoiceDateEditor
