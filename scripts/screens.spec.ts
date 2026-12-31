@@ -26,7 +26,7 @@ const KITCHEN = [
   ing('5', 'Lemons', 'produce', 40, 115, 'each', 'walk_in', 1),
   ing('6', 'Jasmine rice', 'dry_goods', 24.5, 25, 'lb', 'dry', 2),
   ing('7', 'Olive oil', 'dry_goods', 58, 3, 'L', 'dry', 1),
-  ing('8', 'French fries', 'frozen', 36, 30, 'lb', 'freezer', 3),
+  ing('8', 'French fries', 'other', 36, 30, 'lb', 'freezer', 3),
 ];
 const line = (i: (typeof KITCHEN)[number], full: number, loose: number, received = 0) => ({
   ingredientId: i.id, name: i.name, category: i.category, area: i.area, packSize: i.pack_size, packUnit: i.pack_unit, price: i.price, full, loose, received,

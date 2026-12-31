@@ -62,6 +62,7 @@ import CountExport from './CountExport';
 import OrderSend from './OrderSend';
 import { orderMessage } from '@/lib/order-message';
 import { lastVendors, ordersByVendor } from '@/lib/order-vendors';
+import InventoryDemo from './InventoryDemo';
 import InventoryImport from './InventoryImport';
 import { ProGate } from './Upgrade';
 import { UploadIcon } from './UploadInventoryCard';
@@ -628,6 +629,8 @@ function InventoryScreen() {
 
   if (!session) {
     return (
+      <div className="flex flex-col gap-6">
+        <InventoryDemo />
       <section className="flex flex-col gap-3 rounded-xl border border-line bg-panel p-5" data-testid="inventory-signed-out">
         <h2 className="font-serif text-2xl text-cream">Inventory</h2>
         <p className="text-sm text-muted">
@@ -641,6 +644,7 @@ function InventoryScreen() {
           </button>
         )}
       </section>
+      </div>
     );
   }
   if (!ready || kitchenStatus === 'loading') {

@@ -12,6 +12,13 @@ const nextConfig: NextConfig = {
   // A #fragment (an email sign-in link, a switch from Shakewise) survives the redirect.
   async redirects() {
     return [
+      // Short link for social bios: Instagram shows the address itself on the profile, so the link in
+      // bio is searwise.app/ig rather than a long tracking address. Temporary (307), so it can change.
+      {
+        source: '/ig',
+        destination: '/?utm_source=ig&utm_medium=social&utm_content=link_in_bio',
+        permanent: false,
+      },
       {
         source: '/:path*',
         has: [{ type: 'host', value: 'searwise.vercel.app' }],

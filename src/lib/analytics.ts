@@ -39,6 +39,12 @@ type Events = {
   inventory_dates_picked: { custom: boolean };
   inventory_received_updated: { items: number };
   month_totals_read: { found: number };
+  inventory_demo_shown: Record<string, never>;
+  arrival_hero_shown: { from: 'instagram' };
+  arrival_costed: { from: 'instagram' };
+  arrival_hero_skip: { from: 'instagram' };
+  arrival_hero_try: { from: 'instagram' };
+  inventory_demo_save_clicked: { counted: number; seconds: number };
   /** The homepage pricing cards: which button, and whether the visitor was signed in. */
   pricing_cta_clicked: { plan: 'free' | 'pro'; signed_in: boolean; place: 'home' | 'pricing_page' };
   /** The hero buttons under the headline (regular homepage and the Instagram screen). */

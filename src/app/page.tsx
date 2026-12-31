@@ -10,6 +10,7 @@ import Logo from '@/components/Logo';
 import { PlanProvider } from '@/components/PlanProvider';
 import { VenueProvider } from '@/components/VenueProvider';
 import Workspace from '@/components/Workspace';
+import ArrivalHero from '@/components/ArrivalHero';
 import FaqSection from '@/components/Faq';
 import HeroCtas, { SignedOutOnly } from '@/components/HeroCtas';
 import JobSections from '@/components/JobSections';
@@ -65,7 +66,8 @@ export default function Home() {
         <PlanProvider>
         <KitchenProvider>
           <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-10 px-5 py-10 sm:px-8">
-            <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
+            <ArrivalHero />
+            <div className="arrival-replaced flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
               <header id="top" className="arrival-replaced flex scroll-mt-6 flex-col gap-4 sm:flex-row sm:items-start sm:gap-5">
                 <Logo size={72} />
                 <div className="flex flex-col gap-3">

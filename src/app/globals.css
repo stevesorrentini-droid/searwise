@@ -177,3 +177,14 @@ select option {
     opacity: 0;
   }
 }
+
+/* Visitors from Instagram open on the plate cost answer (components/ArrivalHero.tsx, lib/arrival.ts). */
+.arrival-hero {
+  display: none;
+}
+html[data-arrival='instagram'] .arrival-hero {
+  display: flex;
+}
+html[data-arrival='instagram'] .arrival-replaced {
+  display: none;
+}
