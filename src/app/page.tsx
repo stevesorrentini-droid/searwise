@@ -15,11 +15,11 @@ import FaqSection from '@/components/Faq';
 import HeroCtas, { SignedOutOnly } from '@/components/HeroCtas';
 import JobSections from '@/components/JobSections';
 import PricingSection from '@/components/PricingSection';
-import { SEARWISE_APP, jsonLd } from '@/lib/organization';
+import { SEARWISE_APP, jsonLd, webPage } from '@/lib/organization';
 import { FounderBlock, QuoteStrip } from '@/components/Proof';
 
 /** Tells Google and AI assistants what Searwise is (schema.org): the web app with its free price and Pro. */
-const STRUCTURED_DATA = { '@context': 'https://schema.org', ...SEARWISE_APP };
+const STRUCTURED_DATA = webPage('WebPage', '/', 'Searwise: free food cost calculator and kitchen inventory', { mainEntity: SEARWISE_APP });
 
 export default function Home() {
   return (

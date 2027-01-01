@@ -5,7 +5,7 @@ import { PRICES } from '@/lib/billing';
 import { FOUNDER_PERSON, ORGANIZATION_ID, jsonLd, webPage } from '@/lib/organization';
 
 /** The page itself (schema.org): about Searwise, run by Steven. */
-const PAGE_DATA = webPage('AboutPage', '/about', 'About Searwise', { about: { '@id': ORGANIZATION_ID }, author: FOUNDER_PERSON });
+const PAGE_DATA = webPage('WebPage', '/about', 'About Searwise', { about: { '@id': ORGANIZATION_ID }, author: FOUNDER_PERSON });
 import { FOUNDER } from '@/lib/proof';
 
 export const metadata: Metadata = {

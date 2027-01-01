@@ -7,6 +7,8 @@ import { SEARWISE_APP, jsonLd, webPage } from '@/lib/organization';
 
 /** The page itself (schema.org): the app with its two plans. */
 const PAGE_DATA = webPage('WebPage', '/pricing', 'Searwise pricing', { mainEntity: SEARWISE_APP });
+import Screenshot from '@/components/Screenshot';
+import { SCREENS } from '@/lib/screens';
 import { FREE_FEATURES, PRICES, PRO_PLAN_FEATURES, PRO_TRIAL_DAYS } from '@/lib/billing';
 
 export const metadata: Metadata = {
@@ -33,6 +35,22 @@ export default function PricingPage() {
           Searwise
         </Link>
         <PricingSection place="pricing_page" heading="h1" />
+
+        <section className="flex flex-col gap-4" aria-labelledby="plans-look">
+          <h2 id="plans-look" className="font-serif text-3xl text-cream">
+            What do Free and Pro look like?
+          </h2>
+          <div className="grid items-start gap-6 md:grid-cols-2">
+            <div className="flex flex-col gap-2">
+              <p className="text-muted">Free: cost a plate after yield, and see the price that hits your target food cost %.</p>
+              <Screenshot screen={SCREENS.priceTheMenu} caption="Plate costing, on the free plan. Example numbers." />
+            </div>
+            <div className="flex flex-col gap-2">
+              <p className="text-muted">Pro: count the walk-in, freezer and dry storage by voice or by hand, valued as you go.</p>
+              <Screenshot screen={SCREENS.countByVoice} caption="An inventory count, on Pro. Example kitchen, example numbers." />
+            </div>
+          </div>
+        </section>
 
         <section className="flex flex-col gap-4" aria-labelledby="compare-plans">
           <h2 id="compare-plans" className="font-serif text-3xl text-cream">
