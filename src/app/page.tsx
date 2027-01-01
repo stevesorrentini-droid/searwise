@@ -15,49 +15,11 @@ import FaqSection from '@/components/Faq';
 import HeroCtas, { SignedOutOnly } from '@/components/HeroCtas';
 import JobSections from '@/components/JobSections';
 import PricingSection from '@/components/PricingSection';
+import { SEARWISE_APP, jsonLd } from '@/lib/organization';
 import { FounderBlock, QuoteStrip } from '@/components/Proof';
-import { PRICES } from '@/lib/billing';
-import { FOUNDER } from '@/lib/proof';
 
-/**
- * Tells Google and AI assistants what Searwise is (schema.org): the web app with its free price and
- * Pro, and who's behind it.
- */
-const STRUCTURED_DATA = {
-  '@context': 'https://schema.org',
-  '@graph': [
-    {
-      '@type': 'WebApplication',
-      '@id': 'https://www.searwise.app/#app',
-      name: 'Searwise',
-      url: 'https://www.searwise.app/',
-      description:
-        'Free food cost and plate cost calculator and kitchen inventory app for restaurants: recipe costing, yield tests, inventory counts by voice, invoice scanning, temperature logs and menu pricing to your target food cost.',
-      applicationCategory: 'BusinessApplication',
-      operatingSystem: 'Any (web browser)',
-      offers: [
-        { '@type': 'Offer', name: 'Free', price: '0', priceCurrency: 'USD' },
-        {
-          '@type': 'Offer',
-          name: 'Searwise Pro',
-          price: String(PRICES.searwise.monthly),
-          priceCurrency: 'USD',
-          priceSpecification: { '@type': 'UnitPriceSpecification', price: String(PRICES.searwise.monthly), priceCurrency: 'USD', unitText: 'month per venue' },
-        },
-      ],
-      publisher: { '@id': 'https://www.searwise.app/#org' },
-    },
-    {
-      '@type': 'Organization',
-      '@id': 'https://www.searwise.app/#org',
-      name: 'Searwise',
-      url: 'https://www.searwise.app/',
-      logo: 'https://www.searwise.app/apple-icon.png',
-      email: FOUNDER.email,
-      founder: { '@type': 'Person', name: FOUNDER.name },
-    },
-  ],
-};
+/** Tells Google and AI assistants what Searwise is (schema.org): the web app with its free price and Pro. */
+const STRUCTURED_DATA = { '@context': 'https://schema.org', ...SEARWISE_APP };
 
 export default function Home() {
   return (
@@ -129,13 +91,13 @@ export default function Home() {
               {' · '}
               <InstallButton app="Searwise" />
               <p className="mt-3 max-w-3xl leading-relaxed" data-testid="about-searwise">
-                Searwise is a free food cost calculator and kitchen inventory app for restaurants and chefs: plate and recipe costing,
-                sub-recipes and batch costing, yield tests, menu pricing to your target food cost %, kitchen inventory counts by voice, invoice
-                scanning, par levels and order lists, allergen matrix, prep lists and labels, and temperature logs. For the bar, its sister
-                app Shakewise is a free pour cost calculator.
+                Searwise is a free food cost calculator and kitchen inventory app for restaurants and chefs. It costs plates, recipes,
+                sub-recipes and batches, runs yield tests, and prices the menu to your target food cost %. With Pro, it counts kitchen
+                inventory by voice, scans invoices, and builds order lists from your pars. It also keeps an allergen matrix, prep lists and
+                labels, and temperature logs. For the bar, its sister app Shakewise is a free pour cost calculator.
               </p>
             </footer>
-            <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(STRUCTURED_DATA) }} />
+            <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(STRUCTURED_DATA) }} />
           </main>
           <HelpAgent />
         </KitchenProvider>

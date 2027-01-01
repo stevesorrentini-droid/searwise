@@ -67,7 +67,7 @@ test.describe('Starting Pro from the pricing card', () => {
 test.describe('Pages linked from the homepage', () => {
   test('/pricing: the cards, the plans line by line, and the questions', async ({ page }) => {
     await page.goto('/pricing');
-    await expect(page).toHaveTitle('Pricing · Searwise');
+    await expect(page).toHaveTitle('Pricing: free food cost calculator and Pro plan · Searwise');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Pricing');
     await expect(page.getByTestId('plans-table')).toContainText('Inventory counts by voice');
     await expect(page.getByTestId('plans-table')).toContainText('$49/month per venue');
@@ -78,7 +78,7 @@ test.describe('Pages linked from the homepage', () => {
     await page.goto('/vs/marketman');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Searwise vs MarketMan');
     await expect(page.getByTestId('vs-table')).toContainText('Starter $249/month');
-    await expect(page.getByText('When MarketMan is the better fit')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'When is MarketMan the better fit?' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'its pricing page' })).toHaveAttribute('href', 'https://www.marketman.com/pricing');
     await expect(page.getByText('Searwise Pro is $49 × 12 = $588 a year', { exact: false })).toBeVisible();
   });
@@ -91,7 +91,7 @@ test.describe('Pages linked from the homepage', () => {
 
   test('/privacy: what is collected, who helps run it, and how to delete an account', async ({ page }) => {
     await page.goto('/privacy');
-    await expect(page).toHaveTitle('Privacy · Searwise');
+    await expect(page).toHaveTitle('Privacy policy: what Searwise keeps and why');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Privacy');
     await expect(page.getByText("Anthropic doesn't use this data to train its models", { exact: false })).toBeVisible();
     await expect(page.getByRole('link', { name: 'stevesorrentini@gmail.com' }).first()).toHaveAttribute('href', /Delete%20my%20Searwise%20account/);
