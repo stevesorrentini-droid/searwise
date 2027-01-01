@@ -2,13 +2,17 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { FounderBlock } from '@/components/Proof';
 import { PRICES } from '@/lib/billing';
+import { FOUNDER_PERSON, ORGANIZATION_ID, jsonLd, webPage } from '@/lib/organization';
+
+/** The page itself (schema.org): about Searwise, run by Steven. */
+const PAGE_DATA = webPage('AboutPage', '/about', 'About Searwise', { about: { '@id': ORGANIZATION_ID }, author: FOUNDER_PERSON });
 import { FOUNDER } from '@/lib/proof';
 
 export const metadata: Metadata = {
-  title: 'About · Searwise',
+  title: { absolute: 'About Searwise: the kitchen side of Shakewise' },
   description: `Who runs Searwise and why: ${FOUNDER.name}, who built a free food cost calculator and kitchen inventory app for restaurants, the kitchen side of Shakewise.`,
   alternates: { canonical: '/about' },
-  openGraph: { type: 'website', siteName: 'Searwise', url: '/about', title: 'About · Searwise', images: [{ url: '/opengraph-image.png', width: 1200, height: 627 }] },
+  openGraph: { type: 'website', siteName: 'Searwise', url: '/about', title: 'About Searwise: the kitchen side of Shakewise', images: [{ url: '/opengraph-image.png', width: 1200, height: 627 }] },
 };
 
 /** Who's behind Searwise, in plain words. Keep it true: only what Steven has said about himself. */
@@ -62,6 +66,7 @@ export default function AboutPage() {
           . It goes straight to Steven.
         </p>
       </section>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(PAGE_DATA) }} />
     </main>
   );
 }

@@ -18,6 +18,8 @@ export default function PricingSection({ place = 'home', heading = 'h2' }: { pla
   const { session } = useAuth();
   const [signingIn, setSigningIn] = useState(false);
   const Heading = heading;
+  // Plan names sit one level under the section heading, so the outline never skips a level.
+  const PlanHeading = heading === 'h1' ? 'h2' : 'h3';
 
   function startFree() {
     track('pricing_cta_clicked', { plan: 'free', signed_in: Boolean(session), place });
@@ -47,7 +49,7 @@ export default function PricingSection({ place = 'home', heading = 'h2' }: { pla
       <div className="grid gap-4 md:grid-cols-2">
         <div className="flex flex-col gap-4 rounded-2xl border border-line bg-panel p-6" data-testid="pricing-free">
           <div>
-            <h3 className="text-lg text-cream">Free</h3>
+            <PlanHeading className="text-lg text-cream">Free</PlanHeading>
             <p className="mt-1 font-serif text-4xl text-cream">$0</p>
           </div>
           <ul className="flex flex-col gap-2 text-sm text-muted">
@@ -68,10 +70,10 @@ export default function PricingSection({ place = 'home', heading = 'h2' }: { pla
 
         <div className="flex flex-col gap-4 rounded-2xl border-2 border-copper bg-panel p-6" data-testid="pricing-pro">
           <div>
-            <h3 className="flex items-center gap-2 text-lg text-cream">
+            <PlanHeading className="flex items-center gap-2 text-lg text-cream">
               Searwise Pro
               <span className="rounded-full bg-copper px-2 py-0.5 text-[11px] font-medium uppercase tracking-wider text-ink">{PRO_TRIAL_DAYS} days free</span>
-            </h3>
+            </PlanHeading>
             <p className="mt-1 font-serif text-4xl text-cream" data-testid="pricing-pro-price">
               {PRO_PRICE}
               <span className="text-lg text-muted">/month per venue</span>

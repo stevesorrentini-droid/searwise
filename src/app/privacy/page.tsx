@@ -1,13 +1,16 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { jsonLd, webPage } from '@/lib/organization';
+
+const PAGE_DATA = webPage('WebPage', '/privacy', 'Privacy policy: what Searwise keeps and why');
 import { HEYCATCH_ON } from '@/lib/heycatch-key';
 
 export const metadata: Metadata = {
-  title: 'Privacy · Searwise',
-  description: 'What Searwise collects, why, who helps run it, and how to delete your account.',
+  title: { absolute: 'Privacy policy: what Searwise keeps and why' },
+  description: 'What Searwise collects, why it needs it, which services help run the app, how long anything is kept, and how to delete your account and data.',
   alternates: { canonical: '/privacy' },
   // Its own title and address when shared; the picture is the site's (a page's own openGraph replaces the inherited one).
-  openGraph: { type: 'website', siteName: 'Searwise', url: '/privacy', title: 'Privacy · Searwise', images: [{ url: '/opengraph-image.png', width: 1200, height: 627 }] },
+  openGraph: { type: 'website', siteName: 'Searwise', url: '/privacy', title: 'Privacy policy: what Searwise keeps and why', images: [{ url: '/opengraph-image.png', width: 1200, height: 627 }] },
 };
 
 /** Who to write to about privacy. Also shown on Google's sign-in screen. */
@@ -147,6 +150,7 @@ export default function PrivacyPage() {
           Terms
         </Link>
       </footer>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(PAGE_DATA) }} />
     </main>
   );
 }

@@ -3,13 +3,17 @@ import Link from 'next/link';
 import { AuthProvider } from '@/components/AuthProvider';
 import FaqSection from '@/components/Faq';
 import PricingSection from '@/components/PricingSection';
+import { SEARWISE_APP, jsonLd, webPage } from '@/lib/organization';
+
+/** The page itself (schema.org): the app with its two plans. */
+const PAGE_DATA = webPage('WebPage', '/pricing', 'Searwise pricing', { mainEntity: SEARWISE_APP });
 import { FREE_FEATURES, PRICES, PRO_PLAN_FEATURES, PRO_TRIAL_DAYS } from '@/lib/billing';
 
 export const metadata: Metadata = {
-  title: 'Pricing · Searwise',
+  title: 'Pricing: free food cost calculator and Pro plan · Searwise',
   description: `Searwise pricing: plate and recipe costing is free. Searwise Pro is ${PRICES.searwise.label}, with a ${PRO_TRIAL_DAYS}-day free trial. No contract, no setup fee.`,
   alternates: { canonical: '/pricing' },
-  openGraph: { type: 'website', siteName: 'Searwise', url: '/pricing', title: 'Pricing · Searwise', images: [{ url: '/opengraph-image.png', width: 1200, height: 627 }] },
+  openGraph: { type: 'website', siteName: 'Searwise', url: '/pricing', title: 'Pricing: free food cost calculator and Pro plan', images: [{ url: '/opengraph-image.png', width: 1200, height: 627 }] },
 };
 
 /** Free and Pro, side by side, then what each one includes, row by row. */
@@ -71,6 +75,7 @@ export default function PricingPage() {
         </section>
 
         <FaqSection />
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(PAGE_DATA) }} />
       </main>
     </AuthProvider>
   );

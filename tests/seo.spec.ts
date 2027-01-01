@@ -25,14 +25,13 @@ test.describe('Search engines', () => {
 
   test('the title and description say what people search for; structured data says it is a free web app', async ({ page }) => {
     await page.goto('/');
-    await expect(page).toHaveTitle('Searwise · Free food cost calculator and kitchen inventory app');
+    await expect(page).toHaveTitle('Searwise: free food cost calculator and kitchen inventory');
     await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', /food cost and plate cost calculator/);
     const blocks = (await page.locator('script[type="application/ld+json"]').allTextContents()).map((t) => JSON.parse(t));
-    const data = blocks.find((b) => b['@graph'])!;
     expect(blocks.find((b) => b['@type'] === 'FAQPage')?.mainEntity).toHaveLength(8);
-    const app = data['@graph'].find((n: { '@type': string }) => n['@type'] === 'WebApplication');
+    const app = blocks.find((b) => b['@type'] === 'WebApplication');
     expect(app).toMatchObject({ name: 'Searwise', url: 'https://www.searwise.app/', offers: [{ price: '0' }, { name: 'Searwise Pro', price: '49' }] });
-    expect(data['@graph'].find((n: { '@type': string }) => n['@type'] === 'Organization')).toMatchObject({ founder: { name: 'Steven Sorrentini' } });
+    expect(blocks.find((b) => b['@type'] === 'Organization')).toMatchObject({ '@id': 'https://www.searwise.app/#org', founder: { name: 'Steven Sorrentini' } });
     await expect(page.getByTestId('about-searwise')).toContainText('free food cost calculator and kitchen inventory app');
     await expect(page.getByTestId('terms-link')).toHaveAttribute('href', '/terms');
     await expect(page.locator('meta[name="google-site-verification"]')).toHaveCount(0);
@@ -49,7 +48,7 @@ test.describe('Link previews', () => {
   test('a shared link shows a title, a description and a 1200×627 picture', async ({ page, request }) => {
     await page.goto('/');
     const meta = (p: string) => page.locator(`meta[property="${p}"]`).first();
-    await expect(meta('og:title')).toHaveAttribute('content', 'Searwise · Free food cost calculator and kitchen inventory app');
+    await expect(meta('og:title')).toHaveAttribute('content', 'Searwise: free food cost calculator and kitchen inventory');
     await expect(meta('og:url')).toHaveAttribute('content', 'https://www.searwise.app');
     await expect(meta('og:image:width')).toHaveAttribute('content', '1200');
     await expect(meta('og:image:height')).toHaveAttribute('content', '627');
@@ -62,7 +61,7 @@ test.describe('Link previews', () => {
 
   test('the terms page shares as itself, with the same picture', async ({ page }) => {
     await page.goto('/terms');
-    await expect(page.locator('meta[property="og:title"]')).toHaveAttribute('content', 'Terms · Searwise');
+    await expect(page.locator('meta[property="og:title"]')).toHaveAttribute('content', 'Terms of service for Searwise and Searwise Pro');
     await expect(page.locator('meta[property="og:url"]')).toHaveAttribute('content', 'https://www.searwise.app/terms');
     await expect(page.locator('meta[property="og:image"]').first()).toHaveAttribute('content', /opengraph-image/);
   });
@@ -77,4 +76,41 @@ test('every page sends the security headers', async ({ request }) => {
   // Dictation needs the microphone; nothing else sensitive is allowed.
   expect(headers['permissions-policy']).toContain('microphone=(self)');
   expect(headers['permissions-policy']).toContain('geolocation=()');
+});
+
+test.describe('What search and AI tools read on each page', () => {
+  for (const path of ['/', '/pricing', '/about', '/vs/marketman', '/privacy', '/terms']) {
+    test(`${path}: a 30-60 character title, a 110-160 character description, no skipped heading levels, its own markup`, async ({ page }) => {
+      await page.goto(path);
+      const title = await page.title();
+      expect(title.length, title).toBeGreaterThanOrEqual(30);
+      expect(title.length, title).toBeLessThanOrEqual(60);
+      const description = (await page.locator('meta[name="description"]').getAttribute('content')) ?? '';
+      expect(description.length, description).toBeGreaterThanOrEqual(110);
+      expect(description.length, description).toBeLessThanOrEqual(160);
+      const skips = await page.evaluate(() => {
+        const found: string[] = [];
+        let prev = 0;
+        document.querySelectorAll('h1,h2,h3,h4,h5,h6').forEach((h) => {
+          const level = Number(h.tagName[1]);
+          if (prev && level > prev + 1) found.push(`h${prev} → h${level} "${h.textContent?.trim()}"`);
+          prev = level;
+        });
+        return found;
+      });
+      expect(skips).toEqual([]);
+      const blocks = (await page.locator('script[type="application/ld+json"]').allTextContents()).map((t) => JSON.parse(t));
+      const types = blocks.map((b) => b['@type']);
+      // One Organization, the same on every page, from the root layout.
+      expect(types.filter((t) => t === 'Organization')).toHaveLength(1);
+      expect(types.filter((t) => t !== 'Organization' && t !== 'FAQPage').length).toBeGreaterThan(0);
+    });
+  }
+
+  test('the MarketMan comparison names its author and asks its questions as questions', async ({ page }) => {
+    await page.goto('/vs/marketman');
+    const blocks = (await page.locator('script[type="application/ld+json"]').allTextContents()).map((t) => JSON.parse(t));
+    expect(blocks.find((b) => b['@type'] === 'Article')?.author).toMatchObject({ '@type': 'Person', name: 'Steven Sorrentini' });
+    await expect(page.getByRole('heading', { name: 'How do you get started with each one?' })).toBeVisible();
+  });
 });
