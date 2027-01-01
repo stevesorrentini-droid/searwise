@@ -24,6 +24,26 @@ const nextConfig: NextConfig = {
   // The first address, searwise.vercel.app, forwards to the real one, so everyone signs in (and
   // keeps their work) on one site. Only that exact address: previews keep their own URLs.
   // A #fragment (an email sign-in link, a switch from Shakewise) survives the redirect.
+  // Security headers on every response (the same set as Shakewise). The Content-Security-Policy only
+  // covers what the site never does (being framed by another site, changing <base>, plugins), so it
+  // can't block the site's own scripts. The microphone stays on for dictation, on this site only.
+  async headers() {
+    return [
+      {
+        source: "/:path*",
+        headers: [
+          { key: "Content-Security-Policy", value: "frame-ancestors 'self'; base-uri 'self'; object-src 'none'" },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          {
+            key: "Permissions-Policy",
+            value: "camera=(self), microphone=(self), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), browsing-topics=()",
+          },
+        ],
+      },
+    ];
+  },
   async redirects() {
     return [
       // Short link for social bios: Instagram shows the address itself on the profile, so the link in

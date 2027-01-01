@@ -67,3 +67,14 @@ test.describe('Link previews', () => {
     await expect(page.locator('meta[property="og:image"]').first()).toHaveAttribute('content', /opengraph-image/);
   });
 });
+
+test('every page sends the security headers', async ({ request }) => {
+  const headers = (await request.get('/')).headers();
+  expect(headers['x-content-type-options']).toBe('nosniff');
+  expect(headers['x-frame-options']).toBe('SAMEORIGIN');
+  expect(headers['referrer-policy']).toBe('strict-origin-when-cross-origin');
+  expect(headers['content-security-policy']).toContain("frame-ancestors 'self'");
+  // Dictation needs the microphone; nothing else sensitive is allowed.
+  expect(headers['permissions-policy']).toContain('microphone=(self)');
+  expect(headers['permissions-policy']).toContain('geolocation=()');
+});
