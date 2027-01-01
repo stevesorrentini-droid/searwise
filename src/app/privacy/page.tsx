@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { jsonLd, webPage } from '@/lib/organization';
 
 const PAGE_DATA = webPage('WebPage', '/privacy', 'Privacy policy: what Searwise keeps and why');
+import { pageUpdatedLabel } from '@/lib/pages';
 import { HEYCATCH_ON } from '@/lib/heycatch-key';
 
 export const metadata: Metadata = {
@@ -15,11 +16,11 @@ export const metadata: Metadata = {
 
 /** Who to write to about privacy. Also shown on Google's sign-in screen. */
 const CONTACT = 'stevesorrentini@gmail.com';
-const UPDATED = 'December 31, 2026';
+const UPDATED = pageUpdatedLabel('/privacy');
 
 /**
  * The privacy policy, in plain words (the kitchen side of Shakewise's). Keep it true: when the app
- * starts collecting something new or uses a new service, update this page (and UPDATED) in the same
+ * starts collecting something new or uses a new service, update this page (and its date in lib/pages.ts) in the same
  * change.
  */
 export default function PrivacyPage() {

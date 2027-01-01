@@ -29,7 +29,7 @@ test.describe('Search engines', () => {
     await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', /food cost and plate cost calculator/);
     const blocks = (await page.locator('script[type="application/ld+json"]').allTextContents()).map((t) => JSON.parse(t));
     expect(blocks.find((b) => b['@type'] === 'FAQPage')?.mainEntity).toHaveLength(8);
-    const app = blocks.find((b) => b['@type'] === 'WebApplication');
+    const app = blocks.find((b) => b['@type'] === 'WebPage')?.mainEntity;
     expect(app).toMatchObject({ name: 'Searwise', url: 'https://www.searwise.app/', offers: [{ price: '0' }, { name: 'Searwise Pro', price: '49' }] });
     expect(blocks.find((b) => b['@type'] === 'Organization')).toMatchObject({ '@id': 'https://www.searwise.app/#org', founder: { name: 'Steven Sorrentini' } });
     await expect(page.getByTestId('about-searwise')).toContainText('free food cost calculator and kitchen inventory app');
@@ -79,7 +79,7 @@ test('every page sends the security headers', async ({ request }) => {
 });
 
 test.describe('What search and AI tools read on each page', () => {
-  for (const path of ['/', '/pricing', '/about', '/vs/marketman', '/privacy', '/terms']) {
+  for (const path of ['/', '/pricing', '/about', '/vs/marketman', '/privacy', '/terms', '/author/steven-sorrentini']) {
     test(`${path}: a 30-60 character title, a 110-160 character description, no skipped heading levels, its own markup`, async ({ page }) => {
       await page.goto(path);
       const title = await page.title();
@@ -112,5 +112,49 @@ test.describe('What search and AI tools read on each page', () => {
     const blocks = (await page.locator('script[type="application/ld+json"]').allTextContents()).map((t) => JSON.parse(t));
     expect(blocks.find((b) => b['@type'] === 'Article')?.author).toMatchObject({ '@type': 'Person', name: 'Steven Sorrentini' });
     await expect(page.getByRole('heading', { name: 'How do you get started with each one?' })).toBeVisible();
+  });
+});
+
+test.describe('Audit round two: dates, sources, visuals, author', () => {
+  test('the sitemap gives every page the date it last changed', async ({ request }) => {
+    const xml = await (await request.get('/sitemap.xml')).text();
+    const urls = xml.split('<url>').slice(1);
+    expect(urls.length).toBe(7);
+    for (const u of urls) expect(u).toMatch(/<lastmod>\d{4}-\d{2}-\d{2}<\/lastmod>/);
+    expect(xml).toContain('<loc>https://www.searwise.app/author/steven-sorrentini</loc>');
+  });
+
+  test('the IndexNow key file is served', async ({ request }) => {
+    const res = await request.get('/03c15613a7b2b6c727ba8a6771ab7536.txt');
+    expect(res.status()).toBe(200);
+    expect(await res.text()).toBe('03c15613a7b2b6c727ba8a6771ab7536');
+  });
+
+  test('the MarketMan comparison: byline, dates, two primary sources, screenshots, a complete Article', async ({ page }) => {
+    await page.goto('/vs/marketman');
+    await expect(page.getByTestId('byline').getByRole('link', { name: 'Steven Sorrentini' })).toHaveAttribute('href', '/author/steven-sorrentini');
+    await expect(page.getByTestId('dates').locator('time').first()).toHaveAttribute('datetime', '2026-12-31');
+    const hosts = await page.locator('main a[href^="https://"]').evaluateAll((as) => [...new Set(as.map((a) => new URL((a as HTMLAnchorElement).href).hostname))]);
+    expect(hosts).toEqual(expect.arrayContaining(['www.fda.gov', 'foodbuyingguide.fns.usda.gov']));
+    await expect(page.getByTestId('screenshot').locator('img')).toHaveCount(2);
+    for (const alt of await page.getByTestId('screenshot').locator('img').evaluateAll((imgs) => imgs.map((i) => (i as HTMLImageElement).alt))) {
+      expect(alt.length).toBeGreaterThan(30);
+    }
+    const blocks = (await page.locator('script[type="application/ld+json"]').allTextContents()).map((t) => JSON.parse(t));
+    const article = blocks.find((b) => b['@type'] === 'Article');
+    expect(article).toMatchObject({ headline: expect.any(String), datePublished: '2026-12-31', image: expect.stringContaining('https://') });
+    expect(article.author).toMatchObject({ '@type': 'Person', name: 'Steven Sorrentini', url: 'https://www.searwise.app/author/steven-sorrentini' });
+  });
+
+  test('pricing shows what Free and Pro look like', async ({ page }) => {
+    await page.goto('/pricing');
+    await expect(page.getByTestId('screenshot').locator('img')).toHaveCount(2);
+  });
+
+  test('the author page: who he is, what he wrote, how the pages are made', async ({ page }) => {
+    await page.goto('/author/steven-sorrentini');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Steven Sorrentini');
+    await expect(page.getByTestId('author-pieces').getByRole('link', { name: /Searwise vs MarketMan/ })).toBeVisible();
+    await expect(page.getByTestId('author-editorial-note')).toContainText('drafted with AI help');
   });
 });

@@ -1,4 +1,5 @@
 import { PRICES } from '@/lib/billing';
+import { authorPerson } from '@/lib/author';
 import { FOUNDER } from '@/lib/proof';
 
 /**
@@ -8,13 +9,8 @@ import { FOUNDER } from '@/lib/proof';
  */
 export const ORGANIZATION_ID = 'https://www.searwise.app/#org';
 
-/** Steven as a schema.org Person: the same node Shakewise's author page describes, by @id. */
-export const FOUNDER_PERSON = {
-  '@type': 'Person',
-  '@id': 'https://www.shakewise.app/author/steven-sorrentini#person',
-  name: FOUNDER.name,
-  url: 'https://www.shakewise.app/author/steven-sorrentini',
-};
+/** Steven as a schema.org Person, with his author page here and his one on Shakewise (lib/author.ts). */
+export const FOUNDER_PERSON = authorPerson();
 
 export const ORGANIZATION = {
   '@context': 'https://schema.org',

@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { jsonLd, webPage } from '@/lib/organization';
 
 const PAGE_DATA = webPage('WebPage', '/terms', 'Terms of service for Searwise and Searwise Pro');
+import { pageUpdatedLabel } from '@/lib/pages';
 import { PRICES, PRO_TRIAL_DAYS } from '@/lib/billing';
 
 export const metadata: Metadata = {
@@ -16,7 +17,7 @@ export const metadata: Metadata = {
 /** Who runs Searwise, and where to write. Steven runs it as a sole proprietor, as he does Shakewise. */
 const COMPANY = 'Steven Sorrentini';
 const CONTACT = 'stevesorrentini@gmail.com';
-const UPDATED = 'December 13, 2026';
+const UPDATED = pageUpdatedLabel('/terms');
 const BETA_ENDS_LABEL = 'December 14, 2026';
 /** Accounts from the beta were promised Pro free until January 1, so each has a pass (a Pro code row) to then. */
 const BETA_PASS_UNTIL_LABEL = 'January 1, 2027';

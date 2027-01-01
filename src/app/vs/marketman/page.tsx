@@ -1,9 +1,20 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { PRICES, PRO_TRIAL_DAYS } from '@/lib/billing';
-import { FOUNDER_PERSON, ORGANIZATION_ID, jsonLd } from '@/lib/organization';
+import Screenshot from '@/components/Screenshot';
+import { AUTHOR, EDITORIAL_NOTE, authorPerson } from '@/lib/author';
+import { ORGANIZATION_ID, jsonLd } from '@/lib/organization';
+import { PAGE_UPDATED } from '@/lib/pages';
+import { SCREENS } from '@/lib/screens';
 
 const CHECKED = 'December 30, 2026';
+/** When this page first went up, and when it last changed. Update UPDATED with any real change. */
+const PUBLISHED = '2026-12-31';
+const UPDATED = PAGE_UPDATED['/vs/marketman'];
+
+function day(iso: string): string {
+  return new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
+}
 
 export const metadata: Metadata = {
   title: { absolute: 'Searwise vs MarketMan (2026): pricing and features compared' },
@@ -25,8 +36,10 @@ const PAGE_DATA = {
   headline: 'Searwise vs MarketMan (2026): pricing and features compared',
   url: 'https://www.searwise.app/vs/marketman',
   mainEntityOfPage: 'https://www.searwise.app/vs/marketman',
-  dateModified: '2026-12-30',
-  author: FOUNDER_PERSON,
+  image: 'https://www.searwise.app/opengraph-image.png',
+  datePublished: PUBLISHED,
+  dateModified: UPDATED,
+  author: authorPerson(),
   publisher: { '@id': ORGANIZATION_ID },
 };
 
@@ -92,6 +105,16 @@ export default function VsMarketManPage() {
           Searwise
         </Link>
         <h1 className="font-serif text-5xl text-cream">Searwise vs MarketMan</h1>
+        <p className="text-sm text-cream/80" data-testid="byline">
+          By{' '}
+          <Link href={AUTHOR.path} rel="author" className="text-copper underline">
+            {AUTHOR.name}
+          </Link>
+          , founder of Searwise
+        </p>
+        <p className="text-xs text-muted" data-testid="dates">
+          Published <time dateTime={PUBLISHED}>{day(PUBLISHED)}</time> · Updated <time dateTime={UPDATED}>{day(UPDATED)}</time>
+        </p>
         <p className="max-w-2xl text-muted">
           Searwise and MarketMan are both apps that help a restaurant cost its recipes and count its inventory. Here is how they differ on price, getting started, counting,
           invoices and sales reports, side by side. MarketMan&apos;s details are from{' '}
@@ -165,6 +188,7 @@ export default function VsMarketManPage() {
           MarketMan does counts and transfers in its web and mobile app on every plan. Its pricing page doesn&apos;t list voice counting, so ask
           to see a count in the demo.
         </p>
+        <Screenshot screen={SCREENS.countByVoice} caption="A Searwise count by storage area. Example kitchen, example numbers." />
       </section>
 
       <section className="flex flex-col gap-3">
@@ -177,6 +201,41 @@ export default function VsMarketManPage() {
           MarketMan connects directly. Its plans include POS and accounting integrations, with Square, Toast, Lightspeed and Clover among them.
           Starter includes 50 AI invoice scans a month and one vendor EDI connection; Growth has unlimited scans and two.
         </p>
+        <Screenshot screen={SCREENS.seeWhatsMissing} caption="Searwise variance after a sales report: used against sold, by ingredient. Example numbers." />
+      </section>
+
+      <section className="flex flex-col gap-3">
+        <h2 className="font-serif text-3xl text-cream">Which food safety rules should a kitchen app help you keep?</h2>
+        <p>
+          A kitchen app should help with three things the rules already ask of you: allergens, holding temperatures and yields. Check how each
+          tool handles them, whichever you pick.
+        </p>
+        <ul className="list-disc space-y-2 pl-5">
+          <li>
+            <b className="text-cream">Allergens.</b> The FDA names nine major food allergens. Sesame became the ninth on January 1, 2023, under the{' '}
+            <a href="https://www.fda.gov/food/food-allergies/faster-act-sesame-ninth-major-food-allergen" className="text-copper underline" rel="noopener" target="_blank">
+              FASTER Act
+            </a>
+            . Searwise suggests an allergen matrix for every dish from its ingredients, and you confirm it. MarketMan keeps allergens in its
+            digital cookbook on every plan.
+          </li>
+          <li>
+            <b className="text-cream">Holding temperatures.</b> The{' '}
+            <a href="https://www.fda.gov/food/fda-food-code/food-code-2022" className="text-copper underline" rel="noopener" target="_blank">
+              FDA Food Code 2022
+            </a>{' '}
+            has cold food held at 41°F or below and hot food at 135°F or above. Your state or county sets the rules you are inspected on, so
+            check theirs. Searwise keeps a temperature log, so each check is written down with its time.
+          </li>
+          <li>
+            <b className="text-cream">Yields.</b> What you buy is not what you serve: trim, bones and cooking loss come off first. The{' '}
+            <a href="https://foodbuyingguide.fns.usda.gov/" className="text-copper underline" rel="noopener" target="_blank">
+              USDA Food Buying Guide
+            </a>{' '}
+            lists as-purchased against edible-portion yields for common foods. Searwise costs every plate after yield and lets you run your
+            own yield tests.
+          </li>
+        </ul>
       </section>
 
       <section className="flex flex-col gap-3">
@@ -221,7 +280,7 @@ export default function VsMarketManPage() {
       </section>
 
       <p className="text-xs text-muted">
-        Prices are in US dollars, before tax. MarketMan is a trademark of its owner; Searwise isn&apos;t affiliated with it. Spot something out of
+        {EDITORIAL_NOTE} Prices are in US dollars, before tax. MarketMan is a trademark of its owner; Searwise isn&apos;t affiliated with it. Spot something out of
         date? Email stevesorrentini@gmail.com and it gets fixed.
       </p>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(PAGE_DATA) }} />
